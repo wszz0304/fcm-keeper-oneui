@@ -5,7 +5,7 @@
 原作 [Laiqingde/fcm-keeper](https://github.com/Laiqingde/fcm-keeper)（作者 Sl11p）。本分支（`feat/oneui-ui`）在 ONE UI 上做了一轮功能与界面改造：
 界面全量改成 Jetpack Compose、新增 2×2 / 4×2 桌面小组件、港版自适应保活、root / Shizuku 双通道、FCM 应用管理与电池白名单自动维持，详见下面的「本分支新增的功能」。
 
-当前版本 **0.9.3**（versionCode 27，守护程序 0.9.0），更新详情见 [Releases](https://github.com/wszz0304/fcm-keeper-oneui/releases)。
+当前版本 **0.9.4**（versionCode 28，守护程序 0.9.0），更新详情见 [Releases](https://github.com/wszz0304/fcm-keeper-oneui/releases)。
 
 需要 root 或 [Shizuku](https://github.com/RikkaApps/Shizuku)，两者都没有时只能看监控、不能保活。已在 Galaxy Z Fold8 Ultra（SM-F9760，国行 CHC 固件，Android 17，KernelSU）
 与 Galaxy Note20 Ultra（SM-N9860，港版 TGY 移植 ONE UI 9 / Android 17，KernelSU-Next）上验证。
