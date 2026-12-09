@@ -85,13 +85,25 @@ func (k *Keeper) ensureApps() int {
 		k.log("恢复 FCM 应用电池白名单 %d 个：%s", fixed, strings.Join(names, ", "))
 	}
 
-	// ── standby 分组：每轮抽查 1/6（按轮次轮换），单个包最多 6 轮被查一次 ──
+	// ── 每轮抽查 1/6（按轮次轮换）：stopped 标志 + standby 分组，单个包最多 6 轮被查一次 ──
 	{
 		slot := k.st.Checks % 6
-		var reset []string
+		var reset, unstopped []string
 		for i, p := range apps {
 			if i%6 != slot {
 				continue
+			}
+
+			// 被强行停止的应用 stopped=true，广播一律收不到。fcmfix 的做法是在 system_server
+			// 里 hook，给这类广播补 FLAG_INCLUDE_STOPPED_PACKAGES；我们是 root，直接清掉标志即可，
+			// 效果等价，还不用往系统进程里注入代码。
+			if out, err := run("/system/bin/sh", "-c", "dumpsys package "+p+" | grep -m1 -o 'stopped=[a-z]*'"); err == nil &&
+				strings.Contains(out, "stopped=true") {
+				if _, err := run("/system/bin/cmd", "package", "unstop", p); err == nil {
+					unstopped = append(unstopped, p)
+				} else {
+					k.log("ERROR 清 stopped 失败 %s：%v", p, err)
+				}
 			}
 			out, err := run("/system/bin/am", "get-standby-bucket", p)
 			if err != nil {
@@ -104,6 +116,10 @@ func (k *Keeper) ensureApps() int {
 			if _, err := run("/system/bin/am", "set-standby-bucket", p, "active"); err == nil {
 				reset = append(reset, fmt.Sprintf("%s(%d)", p, n))
 			}
+		}
+		if len(unstopped) > 0 {
+			k.st.AppUnstopFix += len(unstopped)
+			k.log("恢复被强停的 FCM 应用 %d 个：%s", len(unstopped), strings.Join(unstopped, ", "))
 		}
 		if len(reset) > 0 {
 			k.st.AppBucketFix += len(reset)

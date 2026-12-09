@@ -1244,9 +1244,10 @@ class MainActivity : Activity() {
                 val st = last?.optJSONObject("status")
                 val wf = st?.optInt("app_whitelist_fixes", 0) ?: 0
                 val bf = st?.optInt("app_bucket_fixes", 0) ?: 0
+                val uf = st?.optInt("app_unstop_fixes", 0) ?: 0
                 foot.text = if (!keep) "自动维持已关：只在点「一键优化」时执行一次；打开开关后守护程序会每轮复检"
-                else "自动维持已开：守护程序每轮复检白名单、约 30 分钟复检一次分组" +
-                    (if (wf + bf > 0) "；已恢复 白名单 $wf 次 / 分组 $bf 次" else "")
+                else "自动维持已开：守护程序每轮复检白名单、30 分钟内轮换复检分组与强停标志" +
+                    (if (wf + bf + uf > 0) "；已恢复 白名单 $wf 次 / 分组 $bf 次 / 强停 $uf 次" else "")
             }
         }
 
