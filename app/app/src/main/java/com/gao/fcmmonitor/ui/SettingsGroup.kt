@@ -28,7 +28,7 @@ class SettingsGroupScope internal constructor() {
     fun toggle(
         title: String,
         subtitle: String? = null,
-        checked: Boolean,
+        checked: () -> Boolean,
         onChange: (Boolean) -> Unit
     ) {
         slots += { SettingsSwitch(title, subtitle, checked, onChange) }
@@ -55,10 +55,12 @@ fun SettingsGroup(
     first: Boolean = false,
     build: @Composable SettingsGroupScope.() -> Unit
 ) {
-    val scope = SettingsGroupScope()
-    scope.build()
     if (title != null) GroupTitle(title, first = first)
     CardBox(padH = 0, padV = 0) {
+        // build 必须在这里执行：toggle 的 checked 是在 build 里读的状态，
+        // 读取点必须落在卡片内容这个会重绘的作用域里，否则开关点了只有状态变、界面不跟着变。
+        val scope = SettingsGroupScope()
+        scope.build()
         scope.slots.forEachIndexed { i, slot ->
             if (i > 0) HRule(startIndent = 16)
             slot()

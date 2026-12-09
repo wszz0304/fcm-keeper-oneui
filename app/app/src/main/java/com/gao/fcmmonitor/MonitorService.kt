@@ -52,7 +52,16 @@ class MonitorService : Service() {
     private suspend fun loop(nm: NotificationManager) {
         val pm = getSystemService(PowerManager::class.java)
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        var lastGap = -1L
         while (scope.isActive) {
+            // 省电策略：界面开着时 1 分钟刷一次（有人盯着看）；关掉界面后 3 分钟一次，
+            // 真正保活由守护进程负责，少跑一次 snapshot 就少一次 su + dumpsys。
+            val eco = prefs.getBoolean(KEY_ECO, true)
+            val gap = if (eco && !MainActivity.visible) 180_000L else 60_000L
+            if (gap != lastGap) {
+                lastGap = gap
+                android.util.Log.i("Keeper", "轮询间隔 ${gap / 1000}s（界面${if (MainActivity.visible) "在前台" else "已关闭"}，省电${if (eco) "开" else "关"}）")
+            }
             // 熄屏时不查询：通知没人看，也避免无谓耗电
             if (pm.isInteractive) {
                 var (snap, err) = Keeper.snapshot()
@@ -70,7 +79,7 @@ class MonitorService : Service() {
                 nm.notify(NOTIF_ID, build(summarize(snap, err)))
                 Widget.push(this@MonitorService, parseState(snap, err))
             }
-            delay(60_000)
+            delay(gap)
         }
     }
 
@@ -99,6 +108,8 @@ class MonitorService : Service() {
         const val NOTIF_ID = 1
         const val PREFS = "fcm_monitor"
         const val KEY_AUTOSTART = "autostart"
+        // 后台省电：App 不在前台时把轮询间隔放宽到 3 分钟
+        const val KEY_ECO = "eco_poll"
         const val KEY_USER_STOPPED = "user_stopped"
         // 外观：默认跟随系统，可按 App 单独强制浅色 / 深色
         const val KEY_THEME = "theme"

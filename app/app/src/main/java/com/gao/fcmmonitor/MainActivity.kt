@@ -60,8 +60,11 @@ internal lateinit var prefs: SharedPreferences
 
 class MainActivity : ComponentActivity() {
 
-    private companion object {
+    companion object {
         const val STATE_ROUTE = "route"
+        // 界面是否在前台：MonitorService 据此决定轮询快慢（关掉界面后降频省电）
+        @Volatile
+        var visible = false
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -114,6 +117,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        visible = true
         refreshJob = scope.launch {
             while (isActive) {
                 var (s, err) = withContext(Dispatchers.IO) { Keeper.snapshot() }
@@ -133,6 +137,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        visible = false
         refreshJob?.cancel()
         super.onPause()
     }

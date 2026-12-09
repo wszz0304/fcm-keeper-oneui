@@ -177,14 +177,17 @@ fun SettingsRow(
 fun SettingsSwitch(
     title: String,
     subtitle: String? = null,
-    checked: Boolean,
+    checked: () -> Boolean,
     onChange: (Boolean) -> Unit
 ) {
     val pal = LocalPal.current
+    // 在这里读，而不是让调用方把布尔值当参数传进来：读点必须落在开关自己的作用域，
+    // 否则外层设置分组一旦被跳过，点了开关只有状态变、界面不跟着变。
+    val on = checked()
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable { onChange(!checked) }
+            .clickable { onChange(!on) }
             .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -197,7 +200,7 @@ fun SettingsSwitch(
                 modifier = Modifier.padding(top = 3.dp)
             )
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = on, onCheckedChange = onChange)
     }
 }
 

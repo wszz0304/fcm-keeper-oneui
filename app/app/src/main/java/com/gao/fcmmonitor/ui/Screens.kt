@@ -105,7 +105,10 @@ fun DetailScreen(st: UiState, onCopy: (String) -> Unit, onBack: () -> Unit) {
         val region = s.optString("region")
         dae += Row2("版本", s.optString("version") + (if (region.isEmpty()) "" else " · $region" + if (region == "HK") "（港版）" else ""))
         val ivl = s.optInt("interval_s", 0)
-        if (ivl > 0) dae += Row2("检测周期", "每 ${ivl / 60} 分钟一次")
+        if (ivl > 0) dae += Row2(
+            "检测周期",
+            "每 ${ivl / 60} 分钟一次" + if (s.optBoolean("eco")) "（空闲低功耗，出问题立刻回到常规）" else ""
+        )
         dae += Row2("已检查", "${s.optInt("checks")} 轮")
         dae += Row2("主动心跳", "${s.optInt("heartbeats")} 次")
         dae += Row2("假在线", "${s.optInt("zombies")} 次", if (s.optInt("zombies") > 0) 2 else 0)

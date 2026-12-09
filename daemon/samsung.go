@@ -127,6 +127,7 @@ func (k *Keeper) fixSamsung() bool {
 	if err != nil || !sa.Present {
 		return false
 	}
+	k.lastSA = sa
 	k.st.SamsungLimit, k.st.SamsungCharging = sa.Limit, sa.Charging
 	if !procRoot {
 		return false // shell 模式只能看到限制状态，放开需要 system uid

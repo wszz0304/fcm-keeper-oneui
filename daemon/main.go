@@ -5,20 +5,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-const version = "0.8.3"
+const version = "0.8.4"
+
+// ecoHealthyRuns 是进入低功耗档所需的连续健康轮数（轮数 × 基础周期 ≈ 20 分钟）。
+const ecoHealthyRuns = 4
 
 // procRoot 为 true 表示守护程序以 root 运行（完整能力）；否则多半是以 shell 用户
 // 经 Shizuku 启动，只能读取状态和发广播，改防火墙 / hosts / 杀连接都做不了。
 var procRoot = os.Geteuid() == 0
 
 type Config struct {
-	Interval      time.Duration // 检查周期
+	Interval      time.Duration // 基础检查周期
+	MaxInterval   time.Duration // 低功耗上限：连接健康且没有新推送时放宽到这个周期
 	FreshWindow   time.Duration // 这段时间内收到过服务器数据就视为存活，不再发心跳
 	AckWait       time.Duration // 发心跳后等 Ack 的时间
 	ReconnectWait time.Duration // 强制重连后等 Connected 的时间
@@ -31,6 +36,7 @@ type Config struct {
 func defaultConfig() Config {
 	return Config{
 		Interval:      3 * time.Minute,
+		MaxInterval:   6 * time.Minute,
 		FreshWindow:   90 * time.Second,
 		AckWait:       15 * time.Second,
 		ReconnectWait: 20 * time.Second,
@@ -70,7 +76,8 @@ type Status struct {
 	AppBucketFix    int       `json:"app_bucket_fixes,omitempty"`
 	AppUnstopFix    int       `json:"app_unstop_fixes,omitempty"`
 	Region          string    `json:"region,omitempty"`
-	IntervalS       int       `json:"interval_s,omitempty"`
+	IntervalS       int       `json:"interval_s,omitempty"` // 当前生效的周期
+	Eco             bool      `json:"eco,omitempty"`        // true 表示正处于低功耗放大周期
 }
 
 type Keeper struct {
@@ -81,6 +88,12 @@ type Keeper struct {
 	drops     map[string][]time.Time
 	logf      *os.File
 	hist      *History
+	cur       time.Duration // 当前生效的检查周期
+	healthy   int           // 连续健康轮数，够 2 轮才放宽
+	hotUntil  time.Time     // 刚修过东西的一段时间内保持常规周期
+	lastG     GcmState      // 本轮 dumpsys 结果，供历史采样复用，避免多跑一次
+	lastSA    SamsungGms
+	hasDump   bool
 }
 
 func (k *Keeper) log(format string, a ...any) {
@@ -150,6 +163,7 @@ func (k *Keeper) cycle() {
 		return
 	}
 	k.observe(g)
+	k.lastG, k.hasDump = g, true
 	if !g.Connected {
 		k.log("未连接（网络 %s），尝试重连", g.InUse)
 		k.reconnect(g, "not-connected")
@@ -266,20 +280,69 @@ func (k *Keeper) switchIP(why string, exclude map[string]bool) {
 }
 
 // recordHistory 在每轮检查后采样一次，供 App 画 24 小时图表。
+// 直接复用本轮 cycle 里已经 dump 的结果：以前这里会再跑一遍 dumpsys GcmService
+// 和 samsungGms，每轮多两次 shell 调用，纯纯的额外功耗。
 func (k *Keeper) recordHistory() {
-	if k.hist == nil {
+	if k.hist == nil || !k.hasDump {
 		return
 	}
-	g, err := k.sh.dump()
-	if err != nil {
-		return
-	}
-	sa, _ := k.sh.samsungGms()
+	sa := k.lastSA
 	gmsOK := true
 	if sa.Limit && sa.GmsUid > 0 {
 		gmsOK = uidCanConnect(sa.GmsUid)
 	}
-	k.hist.record(g, sa, gmsOK)
+	k.hist.record(k.lastG, sa, gmsOK)
+}
+
+// repairMark 累加所有「修过东西」的计数器，用来判断本轮是否干过活。
+func (k *Keeper) repairMark() int {
+	return k.st.FirewallFixes + k.st.SamsungUnblocks + k.st.AppWhitelistFix +
+		k.st.AppBucketFix + k.st.AppUnstopFix + k.st.Reconnects + k.st.Zombies + k.st.ReconnectFail
+}
+
+// pickInterval 按当前状态决定下一次检查的间隔。
+//
+// 放开的条件只有一个：一直好好的。连接在线、三星没在拦、最近也没修过东西，
+// 连续 ecoHealthyRuns 轮（默认 4 轮）之后才把巡检周期放宽到 2 倍；
+// 一旦断线 / 被拦 / 修过东西 / 重连过，立刻回到基础周期，并保持 10 分钟热状态。
+// 心跳、假在线判定、强制重连这些逻辑一点没动，只是健康时的巡检变稀，
+// 也就是低功耗档最坏情况下发现问题的延迟从 5 分钟变成 10 分钟（港版），
+// 出问题后马上回到 5 分钟。
+func (k *Keeper) pickInterval() time.Duration {
+	base, max := k.cfg.Interval, k.cfg.MaxInterval
+	if max <= base {
+		max = base
+	}
+	busy := !k.st.Connected || k.st.SamsungLimit || time.Now().Before(k.hotUntil)
+	if busy {
+		k.healthy = 0
+		return base
+	}
+	k.healthy++
+	if k.healthy < ecoHealthyRuns {
+		return base
+	}
+	return max
+}
+
+// retune 把 pickInterval 的结果真正套到唤醒定时器上。
+func (k *Keeper) retune(wt *WakeTimer) {
+	next := k.pickInterval()
+	if next == k.cur {
+		return
+	}
+	k.cur = next
+	k.st.IntervalS = int(next.Seconds())
+	k.st.Eco = next > k.cfg.Interval
+	if err := wt.Set(next); err != nil {
+		k.log("ERROR 调整检查周期失败：%v", err)
+		return
+	}
+	if k.st.Eco {
+		k.log("低功耗：连接健康且空闲，检查周期放宽到 %s（假在线判定不变）", next)
+	} else {
+		k.log("回到常规周期 %s", next)
+	}
 }
 
 func lockSingle(dir string) (*os.File, error) {
@@ -298,6 +361,13 @@ func lockSingle(dir string) (*os.File, error) {
 
 func daemon(cfg Config) error {
 	region := applyRegion(&cfg)
+	// 测试用：FCM_KEEPER_INTERVAL=30 把周期压到 30 秒（低功耗上限仍是 2 倍），方便验证自适应逻辑
+	if v := os.Getenv("FCM_KEEPER_INTERVAL"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.Interval = time.Duration(n) * time.Second
+			cfg.MaxInterval = cfg.Interval * 2
+		}
+	}
 	if err := os.MkdirAll(cfg.Dir, 0755); err != nil {
 		return err
 	}
@@ -321,7 +391,8 @@ func daemon(cfg Config) error {
 			}
 		}
 	}
-	wt, err := newWakeTimer(cfg.Interval)
+	k.cur = cfg.Interval
+	wt, err := newWakeTimer(k.cur)
 	if err != nil {
 		return err
 	}
@@ -330,15 +401,24 @@ func daemon(cfg Config) error {
 		version, os.Getpid(), k.st.Mode, region, cfg.Interval, wt.Wakeable)
 	lastZone := time.Now()
 	for {
-		acquireWakeLock(90 * time.Second)
+		if k.st.Eco {
+			acquireWakeLock(30 * time.Second) // 低功耗档只持有必要时间，异常时会自动延长判定窗口
+		} else {
+			acquireWakeLock(90 * time.Second)
+		}
 		if time.Since(lastZone) > time.Hour {
 			k.sh.loc, lastZone = localZone(), time.Now()
 		}
 		if _, err := os.Stat(cfg.Dir + "/disable"); err == nil {
 			k.st.LastCheck = "disabled"
 		} else {
+			mark := k.repairMark()
 			k.cycle()
 			k.recordHistory()
+			if k.repairMark() != mark {
+				k.hotUntil = time.Now().Add(10 * time.Minute)
+			}
+			k.retune(wt)
 		}
 		k.saveStatus()
 		releaseWakeLock()

@@ -30,6 +30,7 @@ func applyRegion(cfg *Config) string {
 		return "CN"
 	}
 	cfg.Interval = 5 * time.Minute
+	cfg.MaxInterval = 10 * time.Minute
 	cfg.FreshWindow = 3 * time.Minute
 	cfg.AckWait = 25 * time.Second
 	cfg.ReconnectWait = 30 * time.Second

@@ -107,6 +107,7 @@ fun SettingsScreen(
     var theme by remember { mutableStateOf(prefs.getString(MonitorService.KEY_THEME, MonitorService.THEME_SYSTEM) ?: MonitorService.THEME_SYSTEM) }
     var showBuild by remember { mutableStateOf(prefs.getBoolean(MonitorService.KEY_SHOW_BUILD, false)) }
     var autostart by remember { mutableStateOf(prefs.getBoolean(MonitorService.KEY_AUTOSTART, true)) }
+    var eco by remember { mutableStateOf(prefs.getBoolean(MonitorService.KEY_ECO, true)) }
     var keep by remember { mutableStateOf(prefs.getBoolean(MonitorService.KEY_APPS_KEEP, true)) }
     var privPref by remember { mutableStateOf(Priv.preferred()) }
     var pickTheme by remember { mutableStateOf(false) }
@@ -126,6 +127,7 @@ fun SettingsScreen(
     val daemonVer = st.status?.optString("version").orEmpty().ifEmpty { "未运行" }
     val region = st.status?.optString("region").orEmpty()
     val ivl = st.status?.optInt("interval_s", 0) ?: 0
+    val ecoDaemon = st.status?.optBoolean("eco") ?: false
     val ivlText = if (ivl > 0) "每 ${ivl / 60} 分钟" else "每 3 分钟"
     val mode = st.mode
     val loading = st.loading
@@ -212,7 +214,7 @@ fun SettingsScreen(
                 toggle(
                     "显示包名与版本信息",
                     subtitle = "开启后在设置里多出一块信息：包名、版本号、守护进程版本、设备与系统",
-                    checked = showBuild
+                    checked = { showBuild }
                 ) {
                     showBuild = it
                     prefs.edit().putBoolean(MonitorService.KEY_SHOW_BUILD, it).apply()
@@ -225,16 +227,28 @@ fun SettingsScreen(
                 toggle(
                     "自动启动守护进程",
                     subtitle = "取得 root 或 Shizuku 后自动拉起；主页点「停止」后本次开机内不再自动启动",
-                    checked = autostart
+                    checked = { autostart }
                 ) {
                     autostart = it
                     prefs.edit().putBoolean(MonitorService.KEY_AUTOSTART, it).apply()
                 }
 
+                toggle(
+                    "后台省电",
+                    subtitle = "界面切到后台后轮询从 1 分钟放宽到 3 分钟；守护进程照旧巡检，假在线判定不受影响",
+                    checked = { eco }
+                ) {
+                    eco = it
+                    prefs.edit().putBoolean(MonitorService.KEY_ECO, it).apply()
+                }
+
                 row(
                     "守护进程",
-                    subtitle = if (region == "HK") "$ivlText 检查一次（港版已放宽，避免误判假在线）"
-                    else "$ivlText 检查一次 GCM 状态；受 root / Shizuku 托管常驻",
+                    subtitle = buildString {
+                        append(if (region == "HK") "$ivlText 检查一次（港版已放宽，避免误判假在线）"
+                        else "$ivlText 检查一次 GCM 状态；受 root / Shizuku 托管常驻")
+                        if (ecoDaemon) append("；当前空闲，已降到低功耗周期")
+                    },
                     value = if (loading) "…" else daemonVer
                 )
             }
@@ -340,7 +354,7 @@ fun SettingsScreen(
                 toggle(
                     "自动维持电池白名单",
                     subtitle = "守护程序每轮按清单复检，被三星降级就再改回来；关掉后只留一次性优化",
-                    checked = keep
+                    checked = { keep }
                 ) { on ->
                     keep = on
                     prefs.edit().putBoolean(MonitorService.KEY_APPS_KEEP, on).apply()
@@ -373,20 +387,20 @@ fun SettingsScreen(
             }
         }
 
-        if (showBuild) {
-            item {
-                SettingsGroup("信息") {
-                    row("包名", value = appContext.packageName)
-                    row("版本", value = "$appVer（$code）")
-                    row("守护进程", value = daemonVer)
-                    row("设备", value = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
-                    row("系统", value = "Android ${android.os.Build.VERSION.RELEASE}（API ${android.os.Build.VERSION.SDK_INT}）")
-                    row(
-                        "提权通道",
-                        subtitle = if (Priv.effectiveRoot()) "当前通道具备 root 能力" else "当前通道为 shell 身份",
-                        value = mode.label
-                    )
-                }
+        item {
+            // 条件判断放在 item 里面：LazyColumn 的 content 是普通 lambda，
+            // 在外面写 if 的话分组一旦被跳过就不会重新收集，开关点了信息块不出现。
+            if (showBuild) SettingsGroup("信息") {
+                row("包名", value = appContext.packageName)
+                row("版本", value = "$appVer（$code）")
+                row("守护进程", value = daemonVer)
+                row("设备", value = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+                row("系统", value = "Android ${android.os.Build.VERSION.RELEASE}（API ${android.os.Build.VERSION.SDK_INT}）")
+                row(
+                    "提权通道",
+                    subtitle = if (Priv.effectiveRoot()) "当前通道具备 root 能力" else "当前通道为 shell 身份",
+                    value = mode.label
+                )
             }
         }
 

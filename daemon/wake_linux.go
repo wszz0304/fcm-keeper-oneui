@@ -36,6 +36,12 @@ func newWakeTimer(interval time.Duration) (*WakeTimer, error) {
 	return &WakeTimer{fd: fd, Wakeable: wakeable}, nil
 }
 
+// Set 改周期：内核从调用时刻重新计时。
+func (w *WakeTimer) Set(interval time.Duration) error {
+	ts := unix.NsecToTimespec(int64(interval))
+	return unix.TimerfdSettime(w.fd, 0, &unix.ItimerSpec{Interval: ts, Value: ts}, nil)
+}
+
 // Wait 阻塞到下一次到期，返回期间错过的次数（>1 表示有周期被跳过）。
 func (w *WakeTimer) Wait() (uint64, error) {
 	buf := make([]byte, 8)
