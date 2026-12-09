@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const version = "0.8.0"
+const version = "0.8.1"
 
 // procRoot 为 true 表示守护程序以 root 运行（完整能力）；否则多半是以 shell 用户
 // 经 Shizuku 启动，只能读取状态和发广播，改防火墙 / hosts / 杀连接都做不了。
@@ -65,6 +65,9 @@ type Status struct {
 	HostsIPs        []string  `json:"hosts_ips,omitempty"`
 	Mode            string    `json:"mode"`
 	CanFix          bool      `json:"can_fix"`
+	AppsTracked     int       `json:"apps_tracked,omitempty"`
+	AppWhitelistFix int       `json:"app_whitelist_fixes,omitempty"`
+	AppBucketFix    int       `json:"app_bucket_fixes,omitempty"`
 	Region          string    `json:"region,omitempty"`
 	IntervalS       int       `json:"interval_s,omitempty"`
 }
@@ -138,6 +141,7 @@ func (k *Keeper) cycle() {
 		}
 	}
 	k.fixSamsung()
+	k.ensureApps()
 	g, err := k.sh.dump()
 	if err != nil {
 		k.st.LastCheck = "error: " + err.Error()

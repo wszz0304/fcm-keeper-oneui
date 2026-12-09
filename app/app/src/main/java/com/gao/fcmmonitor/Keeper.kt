@@ -87,6 +87,23 @@ object Keeper {
             "FCM_KEEPER_DIR=${dataDir()} ${bin()} fw-ensure", 60
     ).let { Result(it.code, it.text) }
 
+    /**
+     * 把要长期维持的 FCM 应用清单写给守护程序（fcm-apps.txt），并打上 keep 标记。
+     * 守护程序每轮按它把被系统改回去的白名单 / standby 分组再改回来。
+     */
+    fun syncApps(pkgs: List<String>): Boolean {
+        if (pkgs.isEmpty()) return false
+        val d = dataDir()
+        val sb = StringBuilder("mkdir -p $d; : > $d/fcm-apps.txt\n")
+        for (p in pkgs) sb.append("echo ").append(p).append(" >> ").append(d).append("/fcm-apps.txt\n")
+        sb.append("touch $d/fcm-apps.keep")
+        return Priv.exec(sb.toString(), 30).code == 0
+    }
+
+    /** 关掉自动维持：删掉 keep 标记，清单留着下次开回来用。 */
+    fun clearApps(): Boolean =
+        Priv.exec("rm -f ${dataDir()}/fcm-apps.keep", 20).code == 0
+
     fun log(lines: Int = 200): String = Priv.exec("tail -n $lines ${dataDir()}/events.log")
         .text
 }

@@ -24,6 +24,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -1188,34 +1189,76 @@ class MainActivity : Activity() {
     private fun showApps() {
         showNav()
         val apps = Hygiene.scan(this)
+        val keep = prefs.getBoolean(MonitorService.KEY_APPS_KEEP, true)
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val summary = text(13f, pal.textPrimary, true).apply { text = "正在读取…" }
-        val foot = text(12f, pal.textSecondary).apply {
-            text = "电池=Doze 白名单 · 后台=standby 分组 · 通知=POST_NOTIFICATION 授权；改动需要 root 或 Shizuku"
+        val summary = text(13f, pal.textPrimary, true)
+        val foot = text(12f, pal.textSecondary)
+        var keyword = ""
+        var state: Map<String, Hygiene.State> = emptyMap()
+        var reloadRef: () -> Unit = {}   // render 里要回调 reload，先留个空壳
+
+        val search = EditText(this).apply {
+            hint = "搜索应用名或包名"
+            setSingleLine()
+            textSize = 14f
+            setTextColor(pal.textPrimary)
+            setHintTextColor(pal.textSecondary)
+            background = rounded(pal.surface, 14).apply { setStroke(px(1), pal.grid) }
+            setPadding(px(14), px(9), px(14), px(9))
         }
+
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(14), px(8), px(14), px(12))
             addView(summary)
+            addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
             addView(listBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
         }
         val content = ScrollView(this).apply { addView(inner) }
 
+        fun render() {
+            val kw = keyword.lowercase()
+            val shown = if (kw.isEmpty()) apps
+            else apps.filter { it.label.lowercase().contains(kw) || it.pkg.lowercase().contains(kw) }
+            listBox.removeAllViews()
+            for (a in shown) listBox.addView(
+                appRow(a, state[a.pkg]) { reloadRef() },
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6) }
+            )
+            if (shown.isEmpty()) listBox.addView(text(13f, pal.textSecondary).apply {
+                text = "没有匹配「$keyword」的应用"
+                setPadding(px(4), px(12), px(4), px(12))
+            })
+            val ok = shown.count { state[it.pkg]?.whitelisted == true }
+            summary.text = if (kw.isEmpty()) "${apps.size} 个应用支持 FCM · $ok 个已加电池白名单"
+            else "匹配 ${shown.size} 个 · 其中 $ok 个已加白名单"
+        }
+
         fun reload() {
             summary.text = "正在读取 ${apps.size} 个应用…"
             scope.launch {
-                val st = withContext(Dispatchers.IO) {
+                state = withContext(Dispatchers.IO) {
                     runCatching { Hygiene.states(apps.map { it.pkg }) }.getOrDefault(emptyMap())
                 }
-                listBox.removeAllViews()
-                for (a in apps) listBox.addView(
-                    appRow(a, st[a.pkg], ::reload),
-                    LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6) }
-                )
-                val ok = apps.count { st[it.pkg]?.whitelisted == true }
-                summary.text = "${apps.size} 个应用支持 FCM · $ok 个已加电池白名单"
+                render()
+                val st = last?.optJSONObject("status")
+                val wf = st?.optInt("app_whitelist_fixes", 0) ?: 0
+                val bf = st?.optInt("app_bucket_fixes", 0) ?: 0
+                foot.text = if (!keep) "自动维持已关：只在点「一键优化」时执行一次；打开开关后守护程序会每轮复检"
+                else "自动维持已开：守护程序每轮复检白名单、约 30 分钟复检一次分组" +
+                    (if (wf + bf > 0) "；已恢复 白名单 $wf 次 / 分组 $bf 次" else "")
             }
         }
+
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) {
+                keyword = s?.toString()?.trim().orEmpty()
+                render()
+            }
+
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
 
         openSheet(
             "FCM 应用",
@@ -1223,7 +1266,11 @@ class MainActivity : Activity() {
                 "一键优化" to {
                     summary.text = "正在优化 ${apps.size} 个应用…"
                     scope.launch {
-                        val ok = withContext(Dispatchers.IO) { Hygiene.optimize(apps.map { it.pkg }) }
+                        val ok = withContext(Dispatchers.IO) {
+                            val r = Hygiene.optimize(apps.map { it.pkg })
+                            if (keep) Keeper.syncApps(apps.map { it.pkg })
+                            r
+                        }
                         android.widget.Toast.makeText(
                             this@MainActivity,
                             if (ok) "已加入电池白名单并设为活跃" else "部分失败，检查 root / Shizuku",
@@ -1236,6 +1283,10 @@ class MainActivity : Activity() {
             content,
             foot
         )
+        if (keep) scope.launch {
+            withContext(Dispatchers.IO) { Keeper.syncApps(apps.map { it.pkg }) }
+        }
+        reloadRef = ::reload
         reload()
     }
 
@@ -1515,6 +1566,26 @@ class MainActivity : Activity() {
                 subtitle = "支持 FCM 的应用，可一键加白名单 / 设为活跃",
                 value = "$fcmCount 个", arrow = true
             ) { showApps() }
+            settingsDivider(this)
+            settingsSwitchRow(
+                this, "自动维持电池白名单",
+                subtitle = "守护程序每轮按清单复检，被三星降级就再改回来；关掉后只留一次性优化",
+                checked = prefs.getBoolean(MonitorService.KEY_APPS_KEEP, true)
+            ) { on ->
+                prefs.edit().putBoolean(MonitorService.KEY_APPS_KEEP, on).apply()
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        if (on) Keeper.syncApps(Hygiene.scan(this@MainActivity).map { it.pkg })
+                        else Keeper.clearApps()
+                    }
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        if (ok) (if (on) "已开启自动维持" else "已关闭自动维持")
+                        else "写入失败，检查 root / Shizuku",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
             settingsDivider(this)
             val fix = Hygiene.fcmfixInstalled(this@MainActivity)
             settingsRow(
