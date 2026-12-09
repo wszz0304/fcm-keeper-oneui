@@ -53,6 +53,21 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/widget_headtime"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="2dp"
+                android:includeFontPadding="false"
+                android:shadowColor="#33000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="1.2"
+                android:text="—"
+                android:textColor="#52514E"
+                android:textSize="11sp"
+                android:visibility="gone" />
+
+            <TextView
                 android:id="@+id/widget_refresh"
                 android:layout_width="26dp"
                 android:layout_height="20dp"
@@ -164,6 +179,7 @@
                 android:shadowDx="0"
                 android:shadowDy="1"
                 android:shadowRadius="1.2"
+                android:id="@+id/widget_n1cap"
                 android:text="今日推送"
                 android:textColor="#52514E"
                 android:textSize="11sp" />

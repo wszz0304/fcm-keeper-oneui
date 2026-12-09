@@ -317,11 +317,27 @@ object Widget {
             rv.setInt(R.id.widget_numrow, "setGravity", grav)
             rv.setInt(R.id.widget_n1, "setGravity", if (dense) android.view.Gravity.START else android.view.Gravity.CENTER)
             rv.setInt(R.id.widget_mini, "setGravity", if (dense) android.view.Gravity.END else android.view.Gravity.CENTER)
-            // 简洁版把更新时间放到右下角，跟居中的数字区错开
-            rv.setInt(
-                R.id.widget_foot, "setGravity",
-                if (dense) android.view.Gravity.START else android.view.Gravity.END
-            )
+            // 简洁版：更新时间挪到刷新按钮左边，底部那行收起，主数字放大
+            rv.setViewVisibility(R.id.widget_headtime, if (dense) g else v)
+            rv.setViewVisibility(R.id.widget_foot, if (dense) v else g)
+            rv.setTextColor(R.id.widget_headtime, secondary)
+            if (!dense) {
+                rv.setTextViewText(R.id.widget_headtime, if (failed) "读取失败" else hm)
+                rv.setTextViewTextSize(
+                    R.id.widget_n1, android.util.TypedValue.COMPLEX_UNIT_SP,
+                    if (failed) 32f else 32f
+                )
+                rv.setTextViewTextSize(
+                    R.id.widget_n1cap, android.util.TypedValue.COMPLEX_UNIT_SP, 12f
+                )
+            } else {
+                rv.setTextViewTextSize(
+                    R.id.widget_n1, android.util.TypedValue.COMPLEX_UNIT_SP, 26f
+                )
+                rv.setTextViewTextSize(
+                    R.id.widget_n1cap, android.util.TypedValue.COMPLEX_UNIT_SP, 11f
+                )
+            }
         }
         val info = infoLine(st, layout == R.layout.widget_wide)
         rv.setTextViewText(R.id.widget_info, info)
