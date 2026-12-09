@@ -6,6 +6,12 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 推送列表要显示其他 App 的名字和图标；个人自用，不上架 -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- 电池优化快捷授权：本应用直接请求加白名单 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 检测 fcmfix（LSPosed 模块）是否安装 -->
+    <queries>
+        <package android:name="com.kooritea.fcmfix" />
+    </queries>
 
     <application
         android:label="@string/app_name"

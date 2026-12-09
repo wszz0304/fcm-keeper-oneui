@@ -7,6 +7,7 @@ import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
@@ -350,7 +351,8 @@ class MainActivity : Activity() {
         }
         navBar = nav
         for ((label, fn) in listOf<Pair<String, () -> Unit>>(
-            "详情" to ::showDetails, "日志" to { showLog() }, "设置" to ::showSettings
+            "详情" to ::showDetails, "日志" to { showLog() }, "应用" to ::showApps,
+            "设置" to ::showSettings
         )) nav.addView(text(14f, pal.textPrimary, true).apply {
             text = label; gravity = Gravity.CENTER
             setPadding(0, px(11), 0, px(11))
@@ -1180,6 +1182,177 @@ class MainActivity : Activity() {
         parent.addView(row, LinearLayout.LayoutParams(-1, -2))
     }
 
+    // ── FCM 应用 · 电池 / 后台 / 通知的快捷设置 ─────────────────────────
+
+    /** 一览支持 FCM 的应用，逐个或一键加白名单；状态读自 dumpsys deviceidle / am / appops。 */
+    private fun showApps() {
+        showNav()
+        val apps = Hygiene.scan(this)
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val summary = text(13f, pal.textPrimary, true).apply { text = "正在读取…" }
+        val foot = text(12f, pal.textSecondary).apply {
+            text = "电池=Doze 白名单 · 后台=standby 分组 · 通知=POST_NOTIFICATION 授权；改动需要 root 或 Shizuku"
+        }
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(14), px(8), px(14), px(12))
+            addView(summary)
+            addView(listBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
+        }
+        val content = ScrollView(this).apply { addView(inner) }
+
+        fun reload() {
+            summary.text = "正在读取 ${apps.size} 个应用…"
+            scope.launch {
+                val st = withContext(Dispatchers.IO) {
+                    runCatching { Hygiene.states(apps.map { it.pkg }) }.getOrDefault(emptyMap())
+                }
+                listBox.removeAllViews()
+                for (a in apps) listBox.addView(
+                    appRow(a, st[a.pkg], ::reload),
+                    LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6) }
+                )
+                val ok = apps.count { st[it.pkg]?.whitelisted == true }
+                summary.text = "${apps.size} 个应用支持 FCM · $ok 个已加电池白名单"
+            }
+        }
+
+        openSheet(
+            "FCM 应用",
+            listOf(
+                "一键优化" to {
+                    summary.text = "正在优化 ${apps.size} 个应用…"
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { Hygiene.optimize(apps.map { it.pkg }) }
+                        android.widget.Toast.makeText(
+                            this@MainActivity,
+                            if (ok) "已加入电池白名单并设为活跃" else "部分失败，检查 root / Shizuku",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                        reload()
+                    }
+                }
+            ),
+            content,
+            foot
+        )
+        reload()
+    }
+
+    private fun appRow(a: Hygiene.App, st: Hygiene.State?, reload: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(14), px(11), px(12), px(11))
+            background = rounded(pal.surface, 14).apply { setStroke(px(1), pal.grid) }
+            isClickable = true
+        }
+        row.addView(ImageView(this).apply {
+            a.icon?.let { setImageDrawable(it) }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, LinearLayout.LayoutParams(px(36), px(36)).apply { marginEnd = px(12) })
+
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(text(15f, pal.textPrimary).apply {
+            text = if (a.system) "${a.label} · 系统" else a.label
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        col.addView(text(11f, pal.textSecondary).apply {
+            text = a.pkg
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, px(2), 0, 0)
+        })
+        val status = when {
+            st == null -> "读取中…"
+            else -> (if (st.whitelisted) "电池 已优化" else "电池 未优化") +
+                " · 后台 " + Hygiene.bucketLabel(st.bucket) +
+                " · 通知 " + when (st.notif) {
+                    "allow" -> "开"
+                    "ignore" -> "关"
+                    else -> "默认"
+                }
+        }
+        col.addView(text(11f, toneColor(if (st?.whitelisted == true) 1 else 2)).apply {
+            text = status
+            setPadding(0, px(3), 0, 0)
+        })
+        row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(linkChip("设置").apply { setOnClickListener { appMenu(a, reload) } })
+        return row
+    }
+
+    private fun appMenu(a: Hygiene.App, reload: () -> Unit) {
+        val items = arrayOf("加入电池白名单", "设为活跃分组", "允许后台运行", "打开通知设置", "应用信息")
+        AlertDialog.Builder(this)
+            .setTitle(a.label)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0, 1, 2 -> scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            when (which) {
+                                0 -> Hygiene.optimize(listOf(a.pkg))
+                                1 -> Hygiene.optimize(listOf(a.pkg), whitelist = false)
+                                else -> Priv.exec(
+                                    "cmd appops set ${a.pkg} RUN_ANY_IN_BACKGROUND allow", 20
+                                ).code == 0
+                            }
+                        }
+                        android.widget.Toast.makeText(
+                            this@MainActivity,
+                            if (ok) "已处理：${a.label}" else "失败，检查 root / Shizuku",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                        reload()
+                    }
+                    3 -> openNotificationSettings(a.pkg)
+                    else -> openAppInfo(a.pkg)
+                }
+            }
+            .styledShow()
+    }
+
+    private fun openNotificationSettings(pkg: String) {
+        val i = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, pkg)
+        if (!runCatching { startActivity(i) }.isSuccess) openAppInfo(pkg)
+    }
+
+    private fun openAppInfo(pkg: String) {
+        runCatching {
+            startActivity(
+                Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:$pkg")
+                )
+            )
+        }
+    }
+
+    /** 本应用忽略电池优化：优先走系统弹窗，拿不到就退回 root 直接加白名单。 */
+    private fun requestIgnoreBattery() {
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        if (runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)) {
+            android.widget.Toast.makeText(this, "已经在白名单里了", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val i = Intent(
+            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            android.net.Uri.parse("package:$packageName")
+        )
+        val opened = runCatching { startActivity(i); true }.getOrDefault(false)
+        if (opened) return
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { Hygiene.optimize(listOf(packageName)) }
+            android.widget.Toast.makeText(
+                this@MainActivity,
+                if (ok) "已通过 root 加入白名单" else "失败，检查 root / Shizuku",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     private fun showSettings() {
         showNav()
         val themeNow = prefs.getString(MonitorService.KEY_THEME, MonitorService.THEME_SYSTEM)
@@ -1323,6 +1496,39 @@ class MainActivity : Activity() {
                 else ivlText + "检查一次 GCM 状态；受 root / Shizuku 托管常驻",
                 value = daemonVer
             )
+        }
+
+        settingsHeader(content, "电池与后台")
+        settingsGroup(content).apply {
+            val pm = getSystemService(android.os.PowerManager::class.java)
+            val ignored = runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
+            settingsRow(
+                this, "本应用的电池优化",
+                subtitle = if (ignored) "已在白名单，Doze 时不会被掐掉" else "未加白名单，深度休眠时可能收不到监控通知",
+                value = if (ignored) "已忽略" else "未设置",
+                arrow = !ignored
+            ) { requestIgnoreBattery() }
+            settingsDivider(this)
+            val fcmCount = runCatching { Hygiene.scan(this@MainActivity).size }.getOrDefault(0)
+            settingsRow(
+                this, "FCM 应用",
+                subtitle = "支持 FCM 的应用，可一键加白名单 / 设为活跃",
+                value = "$fcmCount 个", arrow = true
+            ) { showApps() }
+            settingsDivider(this)
+            val fix = Hygiene.fcmfixInstalled(this@MainActivity)
+            settingsRow(
+                this, "fcmfix 模块",
+                subtitle = if (fix) "已安装：LSPosed 模块，放行发给已停止应用的 FCM 广播"
+                else "未安装：系统仍会丢弃发给已停止应用的 FCM 广播",
+                value = if (fix) "已安装" else "未安装", arrow = true
+            ) {
+                if (fix) runCatching {
+                    startActivity(packageManager.getLaunchIntentForPackage(Hygiene.FCMFIX_PKG))
+                } else android.widget.Toast.makeText(
+                    this@MainActivity, "可从 GitHub kooritea/fcmfix 获取", android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
         }
 
         settingsHeader(content, "关于")
