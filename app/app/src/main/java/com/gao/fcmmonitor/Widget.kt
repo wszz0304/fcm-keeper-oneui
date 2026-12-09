@@ -9,7 +9,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.os.SystemClock
 import android.widget.RemoteViews
 import kotlinx.coroutines.CoroutineScope
@@ -56,10 +60,16 @@ object Widget {
     const val TEXT_WHITE = "white"
     const val TEXT_BLACK = "black"
 
-    /** 内容密度：true＝详细版（巡检/心跳、最近推送、超时、上次断线都显示），false＝简洁版。 */
+    /** 圆角：固定 4 像素（不是 dp），不再做设置项。 */
+    private const val RADIUS_PX = 4
+
+        /** 内容密度：true＝详细版（巡检/心跳、最近推送、超时、上次断线都显示），false＝简洁版。 */
     const val KEY_DENSE = "widget_dense"
 
     private const val TICK_MS = 5 * 60 * 1000L
+
+    /** 底图长边上限（像素）：RemoteViews 里 bitmap 太大容易超 binder 限制。 */
+    private const val MAX_SIDE = 420f
     private const val KEY_SNAP = "widget_last_snap"
     private const val SAMSUNG_WALL_COLORS = "/data/system/users/0/wallpaper_colors_info/home_phone.xml"
 
@@ -250,14 +260,52 @@ object Widget {
         return "$src → $bg · ${if (look.lightText) "浅色字" else "深色字"}"
     }
 
-    /** 透明度落到五档预置圆角底图，保住圆角又不用每次现画 bitmap。 */
-    private fun glassRes(alpha: Int): Int? = when {
-        alpha <= 0 -> null
-        alpha < 30 -> R.drawable.widget_glass_20
-        alpha < 50 -> R.drawable.widget_glass_40
-        alpha < 70 -> R.drawable.widget_glass_60
-        alpha < 90 -> R.drawable.widget_glass_80
-        else -> R.drawable.widget_glass_100
+    /**
+     * 现画小组件底图：圆角矩形 + 向下偏移的柔和阴影 + 1dp 细描边。
+     *
+     * RemoteViews 只能整块换 drawable，圆角要可调就只能每帧画 bitmap；
+     * 长边压到 [MAX_SIDE] 像素以内，避免 RemoteViews 的 bitmap 传输上限。
+     */
+    private fun bgBitmap(
+        ctx: Context, wDp: Int, hDp: Int, look: Look, radius: Int
+    ): Bitmap {
+        val d = ctx.resources.displayMetrics.density
+        var w = if (wDp > 0) wDp * d else 0f
+        var h = if (hDp > 0) hDp * d else 0f
+        if (w < 40f || h < 40f) {
+            // 拿不到尺寸时按 2×2 / 4×2 的典型值兜底
+            w = 160f * d
+            h = 160f * d
+        }
+        val k = (MAX_SIDE / maxOf(w, h)).coerceAtMost(1f)
+        w *= k
+        h *= k
+
+        val bmp = Bitmap.createBitmap(
+            w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888
+        )
+        val c = Canvas(bmp)
+        if (look.glassAlpha <= 0) return bmp
+
+        // 四周各留一点空，阴影才画得下；内容不会被裁，只影响底图视觉边距
+        val pad = 2.5f * d * k
+        // 圆角按像素给，跟着底图缩放一起缩，不乘 density
+        val r = (radius * k).coerceAtLeast(0.5f)
+        val rect = RectF(pad, pad, w - pad, h - pad)
+
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(look.glassAlpha * 255 / 100, 255, 255, 255)
+            setShadowLayer(3.5f * d * k, 0f, 1.25f * d * k, 0x55000000)
+        }
+        c.drawRoundRect(rect, r, r, fill)
+
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * d * k
+            color = if (look.lightText) 0x33FFFFFF else 0x1A0B0B0B
+        }
+        c.drawRoundRect(rect, r, r, stroke)
+        return bmp
     }
 
     private fun render(ctx: Context, st: UiState, at: Long, failed: Boolean) {
@@ -266,21 +314,24 @@ object Widget {
         for ((cls, layout) in LAYOUTS) {
             val ids = ids(ctx, cls)
             if (ids.isEmpty()) continue
-            mgr.updateAppWidget(ids, build(ctx, layout, st, at, failed, look))
+            for (id in ids) {
+                val o = runCatching { mgr.getAppWidgetOptions(id) }.getOrNull()
+                val wDp = o?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) ?: 0
+                val hDp = o?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) ?: 0
+                mgr.updateAppWidget(id, build(ctx, layout, st, at, failed, look, wDp, hDp))
+            }
         }
     }
 
     private fun build(
-        ctx: Context, layout: Int, st: UiState, at: Long, failed: Boolean, look: Look
+        ctx: Context, layout: Int, st: UiState, at: Long, failed: Boolean, look: Look,
+        wDp: Int = 0, hDp: Int = 0
     ): RemoteViews {
         val rv = RemoteViews(ctx.packageName, layout)
         val pal = Palette(ctx)
-        val glass = glassRes(look.glassAlpha)
-        if (glass == null) {
-            rv.setInt(R.id.widget_root, "setBackgroundColor", Color.TRANSPARENT)
-        } else {
-            rv.setInt(R.id.widget_root, "setBackgroundResource", glass)
-        }
+        rv.setInt(R.id.widget_root, "setBackgroundColor", Color.TRANSPARENT)
+        val radius = RADIUS_PX
+        rv.setImageViewBitmap(R.id.widget_bgimg, bgBitmap(ctx, wDp, hDp, look, radius))
 
         val primary = if (look.lightText) 0xFFF7F6F3.toInt() else 0xFF0B0B0B.toInt()
         val secondary = if (look.lightText) 0xF0F7F6F3.toInt() else 0xFF3C3B39.toInt()
@@ -388,6 +439,7 @@ object Widget {
         }
 
         rv.setOnClickPendingIntent(R.id.widget_root, openApp(ctx))
+        rv.setOnClickPendingIntent(R.id.widget_bgimg, openApp(ctx))
         rv.setOnClickPendingIntent(R.id.widget_refresh, refreshIntent(ctx))
         return rv
     }
