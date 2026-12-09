@@ -7,11 +7,13 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -22,12 +24,25 @@ fun hm(t: Long): String = HM.format(Date(t * 1000))
 data class PushPt(val t: Long, val pkg: String, val delay: Double, val dropped: Boolean)
 data class Sample(val t: Long, val connected: Boolean, val vpn: Boolean, val limit: Boolean, val gmsOk: Boolean)
 
-/** 两个图共用的时间轴：横轴固定为 [from, to]，每 6 小时一个刻度。 */
+/** 两个图共用的时间轴：横轴固定为 [from, to]，详细页缩放时用 [vFrom, vTo] 画局部。 */
 abstract class TimeChart(ctx: Context, protected val pal: Palette) : View(ctx) {
     protected val dp = resources.displayMetrics.density
-    var from = 0L
-    var to = 0L
     var onPick: ((String?) -> Unit)? = null
+
+    var from = 0L
+        set(v) { field = v; onRangeChanged() }
+    var to = 0L
+        set(v) { field = v; onRangeChanged() }
+
+    /** 当前实际显示的时间窗口，默认等于 [from, to]；缩放后不同 */
+    protected var vFrom = 0L
+    protected var vTo = 0L
+
+    protected open fun onRangeChanged() {
+        vFrom = from
+        vTo = to
+        invalidate()
+    }
 
     protected val axisText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = pal.textSecondary; textSize = 11 * dp
@@ -38,29 +53,37 @@ abstract class TimeChart(ctx: Context, protected val pal: Palette) : View(ctx) {
     protected val padR get() = 8 * dp
 
     protected fun x(t: Long): Float {
-        val span = max(1L, to - from)
-        return padL + (width - padL - padR) * ((t - from).toFloat() / span)
+        val span = max(1L, vTo - vFrom)
+        return padL + (width - padL - padR) * ((t - vFrom).toFloat() / span)
     }
 
     protected fun tAt(px: Float): Long {
-        val span = max(1L, to - from)
-        return from + (((px - padL) / (width - padL - padR)) * span).toLong()
+        val span = max(1L, vTo - vFrom)
+        return vFrom + (((px - padL) / (width - padL - padR)) * span).toLong()
     }
 
     protected fun drawTimeAxis(c: Canvas, y: Float) {
-        // 刻度对齐整点，每 6 小时一个
-        val step = 6 * 3600L
-        val tz = java.util.TimeZone.getDefault().getOffset(to * 1000) / 1000
-        var t = ((from + tz) / step + 1) * step - tz
+        // 刻度间隔按当前窗口自动选：整段 24 小时取 6 小时，放大后逐级缩到 1 分钟
+        val span = max(1L, vTo - vFrom)
+        val steps = longArrayOf(60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400)
+        val step = steps.firstOrNull { span / it <= 5 } ?: (span / 5).coerceAtLeast(60)
+        val tz = java.util.TimeZone.getDefault().getOffset(vTo * 1000) / 1000
+        var t = ((vFrom + tz) / step + 1) * step - tz
         axisText.textAlign = Paint.Align.CENTER
-        while (t < to) {
+        var lastPx = -1e9f
+        while (t < vTo) {
             val px = x(t)
-            c.drawLine(px, y, px, y + 3 * dp, gridPaint)
-            c.drawText(hm(t), px, y + 15 * dp, axisText)
+            if (px - lastPx >= 46 * dp) {
+                c.drawLine(px, y, px, y + 3 * dp, gridPaint)
+                c.drawText(hm(t), px, y + 15 * dp, axisText)
+                lastPx = px
+            }
             t += step
         }
-        axisText.textAlign = Paint.Align.RIGHT
-        c.drawText("现在", width - padR, y + 15 * dp, axisText)
+        if (vTo >= to - 60) {
+            axisText.textAlign = Paint.Align.RIGHT
+            c.drawText("现在", width - padR, y + 15 * dp, axisText)
+        }
     }
 
     private var downX = 0f
@@ -100,10 +123,17 @@ abstract class TimeChart(ctx: Context, protected val pal: Palette) : View(ctx) {
     abstract fun describe(px: Float, py: Float): String?
 }
 
-/** 推送延迟散点图：纵轴开方刻度（让 0~5 秒和几分钟都看得清），超过 60 秒的点用警示红。 */
+/**
+ * 推送延迟散点图：纵轴开方刻度（让 0~5 秒和几分钟都看得清），超过 60 秒的点用警示红。
+ * 纵轴 1 分钟以内给秒级刻度并保留小数（精确），1 分钟以上只给整分钟；挤在一起的刻度直接不画。
+ */
 class DelayChart(ctx: Context, pal: Palette, private val nameOf: (String) -> String) : TimeChart(ctx, pal) {
     var points: List<PushPt> = emptyList()
-        set(v) { field = v; invalidate() }
+        set(v) {
+            field = v
+            if (!zoomed) yTop = fullTop()
+            invalidate()
+        }
     private var picked: PushPt? = null
 
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -114,16 +144,6 @@ class DelayChart(ctx: Context, pal: Palette, private val nameOf: (String) -> Str
     }
 
     private val top = 8f
-    private fun maxY() = max(60.0, points.maxOfOrNull { it.delay } ?: 0.0)
-    private fun plotH() = height - 24 * dp - top * dp
-    private fun y(d: Double): Float {
-        val r = sqrt(min(d, maxY()) / maxY()).toFloat()
-        return top * dp + plotH() * (1 - r)
-    }
-
-    override fun onMeasure(w: Int, h: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(w), (chartHeightDp * dp).toInt())
-    }
 
     /** 详细模式把图放大时用；默认 150dp */
     var chartHeightDp = 150f
@@ -131,6 +151,63 @@ class DelayChart(ctx: Context, pal: Palette, private val nameOf: (String) -> Str
     /** 采样后实际画出的点数，供界面说明用 */
     var drawnCount = 0
         private set
+
+    /** 详细页打开：双指缩放、单指平移、点按查看单条 */
+    var zoomable = false
+        set(v) {
+            field = v
+            resetZoom()
+        }
+
+    private var zoomed = false
+    private var yBot = 0.0
+    private var yTop = 60.0
+    private var touchX = 0f
+    private var touchY = 0f
+    private var moved = false
+    private var lastTapAt = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+
+    private val scaleDetector = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(d: ScaleGestureDetector): Boolean {
+            zoomAt(d.focusX, d.focusY, d.scaleFactor)
+            return true
+        }
+    })
+
+    fun resetZoom() {
+        vFrom = from
+        vTo = to
+        yBot = 0.0
+        yTop = fullTop()
+        zoomed = false
+        invalidate()
+    }
+
+    override fun onRangeChanged() {
+        vFrom = from
+        vTo = to
+        if (!zoomed) {
+            yBot = 0.0
+            yTop = fullTop()
+        }
+        invalidate()
+    }
+
+    private fun fullTop() = max(60.0, points.maxOfOrNull { it.delay } ?: 0.0)
+    private fun plotH() = max(1f, height - 24 * dp - top * dp)
+
+    private fun y(d: Double): Float {
+        val lo = sqrt(yBot)
+        val hi = sqrt(max(yTop, yBot + 1e-6))
+        val r = ((sqrt(d.coerceIn(yBot, yTop)) - lo) / (hi - lo)).toFloat()
+        return top * dp + plotH() * (1 - r)
+    }
+
+    override fun onMeasure(w: Int, h: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(w), (chartHeightDp * dp).toInt())
+    }
 
     /**
      * 点数超过屏宽能分清的列数时按列抽样：每列只保留最差的一条（丢弃优先，其次延迟最大）。
@@ -152,18 +229,47 @@ class DelayChart(ctx: Context, pal: Palette, private val nameOf: (String) -> Str
 
     private fun rank(p: PushPt) = if (p.dropped) Double.MAX_VALUE else p.delay
 
+    /** 1 分钟以内给秒级刻度（带小数就是精确值），1 分钟以上只给整分钟；位置太挤的刻度直接丢掉 */
+    private fun yTicks(): List<Double> {
+        val cand = ArrayList<Double>()
+        for (s in doubleArrayOf(0.0, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 30.0, 45.0, 60.0)) {
+            if (s >= yBot - 1e-9 && s <= yTop + 1e-9) cand += s
+        }
+        if (yTop > 60) {
+            for (m in doubleArrayOf(2.0, 3.0, 5.0, 10.0, 15.0, 20.0, 30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 240.0)) {
+                val v = m * 60
+                if (v > 60 && v <= yTop) cand += v
+            }
+        }
+        val gap = 15 * dp
+        val sorted = cand.sorted()
+        val kept = ArrayList<Double>()
+        // 0 秒永远保留；其余从下往上排，和前一条挤在一起（<15dp）就不画，避免数字叠在一起
+        for (v in sorted) {
+            if (kept.isEmpty() || y(kept.last()) - y(v) >= gap) kept += v
+        }
+        // 最上面的刻度（最大值附近）单独补一条，间距放宽到 8dp
+        val topTick = sorted.last()
+        if (kept.last() != topTick && y(kept.last()) - y(topTick) >= 8 * dp) kept += topTick
+        return kept
+    }
+
+    private fun yLabel(v: Double): String = when {
+        v < 60 -> if (v == floor(v)) "${v.toInt()}秒" else String.format(Locale.US, "%.1f秒", v)
+        else -> {
+            val m = v / 60.0
+            if (m == floor(m)) "${m.toInt()}分" else String.format(Locale.US, "%.1f分", m)
+        }
+    }
+
     override fun onDraw(c: Canvas) {
         val base = top * dp + plotH()
-        // 横向刻度线：0、5 秒、60 秒，以及最大值所在的整分钟
-        val ticks = mutableListOf(0.0, 5.0, 60.0)
-        if (maxY() >= 120) ticks += (maxY() / 60).toInt() * 60.0
         axisText.textAlign = Paint.Align.RIGHT
-        for (v in ticks.distinct()) {
+        for (v in yTicks()) {
             val yy = y(v)
             if (v == 60.0) c.drawLine(padL, yy, width - padR, yy, threshold)
             else c.drawLine(padL, yy, width - padR, yy, gridPaint)
-            val label = if (v >= 60) "${(v / 60).toInt()}分" else "${v.toInt()}秒"
-            c.drawText(label, padL - 6 * dp, yy + 4 * dp, axisText)
+            c.drawText(yLabel(v), padL - 6 * dp, yy + 4 * dp, axisText)
         }
         drawTimeAxis(c, base)
 
@@ -184,7 +290,104 @@ class DelayChart(ctx: Context, pal: Palette, private val nameOf: (String) -> Str
             ring.color = pal.textPrimary
             c.drawCircle(x(it.t), y(it.delay), r + 4 * dp, ring)
         }
+        // 放大后超出上界的点不画（免得都堆在顶边），右上角提示还有几条没显示
+        val outside = points.count { it.delay > yTop + 1e-9 }
+        if (outside > 0) {
+            axisText.textAlign = Paint.Align.RIGHT
+            c.drawText("$outside 条超出上限 ↑", width - padR, top * dp - 2 * dp + 10 * dp, axisText)
+        }
     }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!zoomable) return super.onTouchEvent(e)
+        scaleDetector.onTouchEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touchX = e.x; touchY = e.y; moved = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                moved = true
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!scaleDetector.isInProgress) {
+                    val dx = e.x - touchX
+                    val dy = e.y - touchY
+                    if (abs(dx) > 6 * dp || abs(dy) > 6 * dp) {
+                        moved = true
+                        if (zoomed) {
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            pan(dx, dy)
+                        }
+                        touchX = e.x; touchY = e.y
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!moved) {
+                    touchUp(e.x, e.y)
+                }
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        return true
+    }
+
+    /** 单击看单条；双击在该处放大（已放大则复位） */
+    private fun touchUp(x0: Float, y0: Float) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastTapAt < 320 && abs(x0 - lastTapX) < 40 * dp && abs(y0 - lastTapY) < 40 * dp) {
+            lastTapAt = 0L
+            if (zoomed) resetZoom() else zoomAt(x0, y0, 2.2f)
+        } else {
+            lastTapAt = now; lastTapX = x0; lastTapY = y0
+            onPick?.invoke(describe(x0, y0))
+        }
+    }
+
+    /** 双指缩放：横轴按时间窗口缩，纵轴按开方刻度缩，围绕手指焦点 */
+    private fun zoomAt(fx: Float, fy: Float, s: Float) {
+        if (s == 1f || s <= 0f) return
+
+        // 横轴
+        val plotW = max(1f, width - padL - padR)
+        val span = max(1L, vTo - vFrom)
+        val fx2 = ((fx - padL) / plotW).coerceIn(0f, 1f)
+        val focusT = vFrom + (fx2 * span).toLong()
+        val fullSpan = max(60L, to - from)
+        val nSpan = (span / s).toLong().coerceIn(60L, fullSpan)
+        var nf = focusT - (fx2 * nSpan).toLong()
+        if (nf < from) nf = from
+        if (nf + nSpan > to) nf = to - nSpan
+        vFrom = nf
+        vTo = nf + nSpan
+
+        // 纵轴锚定 0 秒缩放：底边永远代表 0 秒，放大只压缩上界，不会把 0 秒以下的点挤出画面
+        yBot = 0.0
+        yTop = (yTop / s).coerceIn(minTop(), fullTop())
+
+        zoomed = vFrom > from || vTo < to || yTop < fullTop() - 0.001
+        invalidate()
+    }
+
+    /** 单指平移：只在放大后生效，纵向固定 0 秒起步所以只做横向拖动 */
+    private fun pan(dxPx: Float, dyPx: Float) {
+        if (!zoomed) return
+        val plotW = max(1f, width - padL - padR)
+        val span = max(1L, vTo - vFrom)
+        val dt = (-dxPx / plotW * span).toLong()
+        var nf = vFrom + dt
+        if (nf < from) nf = from
+        if (nf + span > to) nf = to - span
+        vFrom = nf
+        vTo = nf + span
+        invalidate()
+    }
+
+    /** 纵向最多放大到 1 分钟满量程，避免只剩一两个点看不出趋势 */
+    private fun minTop() = min(60.0, fullTop())
 
     override fun describe(px: Float, py: Float): String? {
         val p = points.minByOrNull { abs(x(it.t) - px) + abs(y(it.delay) - py) * 0.5f }

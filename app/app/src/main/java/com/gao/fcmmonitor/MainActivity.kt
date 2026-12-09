@@ -507,10 +507,11 @@ class MainActivity : Activity() {
     private fun showChartDetail() {
         if (lastPushes.isEmpty()) return
         val dlg = Dialog(this)
-        val tipDefault = "点按或左右拖动查看每条推送"
+        val tipDefault = "点按看单条 · 双击或双指放大 · 放大后单指拖动"
         val tip = text(12f, pal.textSecondary).apply { text = tipDefault }
         val big = DelayChart(this, pal) { appInfo(it).first }.apply {
             chartHeightDp = resources.displayMetrics.heightPixels / dp * 0.55f
+            zoomable = true
             from = lastFrom; to = lastTo
             points = lastPushes
             onPick = { s -> tip.text = s ?: tipDefault }
@@ -524,6 +525,11 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(text(17f, pal.textPrimary, true).apply { text = "推送延迟 · 详细" },
                     LinearLayout.LayoutParams(0, -2, 1f))
+                addView(text(14f, pal.series, true).apply {
+                    text = "重置"
+                    setPadding(px(12), px(6), px(12), px(6))
+                    setOnClickListener { big.resetZoom(); tip.text = tipDefault }
+                })
                 addView(text(14f, pal.series, true).apply {
                     text = "关闭"
                     setPadding(px(12), px(6), 0, px(6))
@@ -543,7 +549,8 @@ class MainActivity : Activity() {
                 setPadding(0, px(10), 0, 0)
             })
             addView(text(12f, pal.textSecondary).apply {
-                text = "点数多时按屏宽抽样绘制（每列保留最慢的一条），拖动仍能定位到每一条推送"
+                text = "点数多时按屏宽抽样绘制（每列保留最慢的一条），点按仍能定位到每一条推送；" +
+                    "纵轴 1 分钟内为精确秒数、超过 1 分钟只标整分钟；双击放大、再双击复位"
                 setPadding(0, px(6), 0, 0)
             })
         }
