@@ -60,6 +60,7 @@ App 被杀后台**不影响**保活，守护程序是独立的 root 进程。
 
 **界面与导航**
 
+- 整套界面用 **Jetpack Compose** 写成（图表仍是自绘 View，用 `AndroidView` 包进来）。
 - 状态栏 / 导航栏图标按主题自动明暗，浅色深色都不再「看不清」；外观三选（跟随系统 / 浅色 / 深色）。
 - 底部改为悬浮胶囊导航（详情 / 日志 / 应用 / 设置），向下滑动自动隐藏、向上滑动回来。
 - 推送列表每页 100 条，分组可折叠；图表按像素抽样绘制，点图表进入详细模式，支持双击放大与双指缩放。
@@ -179,7 +180,7 @@ daemon/     守护程序（Go，交叉编译为 arm64 静态二进制）
   snapshot.go   给 App 的状态快照
   wake_linux.go 能唤醒 CPU 的定时器与 wakelock
 scripts/    start.sh / stop.sh
-app/        「FCM 监控」安卓 App（Kotlin，无第三方 UI 库）
+app/        「FCM 监控」安卓 App（Kotlin + Jetpack Compose；图表为自绘 View）
 docs/       原理说明与截图
 ```
 
