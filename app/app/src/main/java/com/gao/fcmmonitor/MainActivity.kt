@@ -331,7 +331,7 @@ class MainActivity : Activity() {
         }
         navBar = nav
         for ((label, fn) in listOf<Pair<String, () -> Unit>>(
-            "详情" to ::showDetails, "日志" to ::showLog, "设置" to ::showSettings, "关于" to ::showAbout
+            "详情" to ::showDetails, "日志" to ::showLog, "设置" to ::showSettings
         )) nav.addView(text(14f, pal.textPrimary, true).apply {
             text = label; gravity = Gravity.CENTER
             setPadding(0, px(11), 0, px(11))
@@ -873,9 +873,41 @@ class MainActivity : Activity() {
 
         settingsHeader(content, "关于")
         settingsGroup(content).apply {
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(px(16), px(18), px(16), px(14))
+                addView(ImageView(this@MainActivity).apply {
+                    setImageDrawable(packageManager.getApplicationIcon(applicationInfo))
+                }, LinearLayout.LayoutParams(px(56), px(56)))
+                addView(text(17f, pal.textPrimary, true).apply {
+                    text = "FCM 监控"; gravity = Gravity.CENTER
+                    setPadding(0, px(8), 0, 0)
+                })
+                addView(text(12f, pal.textSecondary).apply {
+                    text = "版本 $appVer"; gravity = Gravity.CENTER
+                    setPadding(0, px(2), 0, 0)
+                })
+            })
+            settingsDivider(this)
             settingsRow(this, "守护进程", subtitle = "root 常驻，每 3 分钟检查一次 GCM 状态", value = daemonVer)
             settingsDivider(this)
-            settingsRow(this, "App 版本", value = appVer)
+            addView(TextView(this@MainActivity).apply {
+                textSize = 13f
+                setTextColor(pal.textSecondary)
+                setLineSpacing(px(3).toFloat(), 1f)
+                setPadding(px(16), px(14), px(16), px(14))
+                text = ABOUT
+            })
+            settingsDivider(this)
+            addView(TextView(this@MainActivity).apply {
+                textSize = 12f
+                setTextColor(pal.textSecondary)
+                setTextIsSelectable(true)
+                setLineSpacing(px(2).toFloat(), 1f)
+                setPadding(px(16), px(12), px(16), px(14))
+                text = "项目开发：Sl11p <renzhengfei@msn.com>\n功能改动：XqFeng"
+            })
         }
 
         settingsDlg = AlertDialog.Builder(this).setTitle("设置")
@@ -885,39 +917,6 @@ class MainActivity : Activity() {
             })
             .setPositiveButton("完成", null)
             .styledShow()
-    }
-
-    private fun showAbout() {
-        showNav()
-        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(px(22), px(18), px(22), px(4))
-            addView(ImageView(this@MainActivity).apply {
-                setImageDrawable(packageManager.getApplicationIcon(applicationInfo))
-            }, LinearLayout.LayoutParams(px(64), px(64)))
-            addView(TextView(this@MainActivity).apply {
-                text = "FCM 监控"; textSize = 20f; typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER; setPadding(0, px(8), 0, 0)
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "版本 $ver"; textSize = 13f; gravity = Gravity.CENTER
-            })
-            addView(TextView(this@MainActivity).apply {
-                textSize = 14f
-                setLineSpacing(px(3).toFloat(), 1f)
-                setPadding(0, px(16), 0, 0)
-                text = ABOUT
-            })
-            addView(TextView(this@MainActivity).apply {
-                textSize = 14f; setTextIsSelectable(true)
-                setPadding(0, px(16), 0, px(8))
-                text = "项目开发：Sl11p <renzhengfei@msn.com>\n功能改动：XqFeng"
-            })
-        }
-        AlertDialog.Builder(this).setTitle("关于").setView(ScrollView(this).apply { addView(box) })
-            .setPositiveButton("关闭", null).styledShow()
     }
 
     private fun runAction(label: String, block: () -> Keeper.Result) {
