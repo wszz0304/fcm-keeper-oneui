@@ -105,6 +105,7 @@ class MonitorService : Service() {
         const val KEY_PRIV = "priv_mode"
         const val KEY_APPS_KEEP = "apps_keep"
         const val KEY_SHOW_BUILD = "show_build"
+        const val KEY_WELCOME = "welcome_shown"
         const val PRIV_AUTO = "auto"
         const val PRIV_ROOT = "root"
         const val PRIV_SHIZUKU = "shizuku"

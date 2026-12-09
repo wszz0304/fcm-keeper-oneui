@@ -2,7 +2,11 @@
 
 让**国行三星手机在不开代理的情况下也能及时收到 Google 推送（FCM）**，并用一个 App 实时看到推送是否正常。
 
-需要 root。已在 Galaxy Z Fold8 Ultra（SM-F9760，国行 CHC 固件，Android 17，KernelSU）上验证。
+原作 [Laiqingde/fcm-keeper](https://github.com/Laiqingde/fcm-keeper)（作者 Sl11p）。本分支在 ONE UI 上做了一轮功能与界面改造，
+新增 root / Shizuku 双通道、FCM 应用管理、电池白名单自动维持等能力，详见下面的「本分支新增的功能」。
+
+需要 root 或 [Shizuku](https://github.com/RikkaApps/Shizuku)。已在 Galaxy Z Fold8 Ultra（SM-F9760，国行 CHC 固件，Android 17，KernelSU）
+与 Galaxy Note20 Ultra（SM-N9860，港版 TGY 移植 ONE UI 9 / Android 17，KernelSU-Next）上验证。
 
 <p>
 <img src="docs/images/home.png" width="270" alt="主页：状态、今日数字、推送延迟图">
@@ -49,6 +53,38 @@
 - **守护程序内置在 App 里**：拿到 root 后自动释放并启动，App 升级时守护程序随之升级。
 
 App 被杀后台**不影响**保活，守护程序是独立的 root 进程。
+
+## 本分支新增的功能
+
+原作解决的是「守护程序怎么把 FCM 救回来」；本分支补齐了一台机器长期使用时真正会遇到的东西。
+
+**界面与导航**
+
+- 状态栏 / 导航栏图标按主题自动明暗，浅色深色都不再「看不清」；外观三选（跟随系统 / 浅色 / 深色）。
+- 底部改为悬浮胶囊导航（详情 / 日志 / 应用 / 设置），向下滑动自动隐藏、向上滑动回来。
+- 推送列表每页 100 条，分组可折叠；图表按像素抽样绘制，点图表进入详细模式，支持双击放大与双指缩放。
+- 详情页上下贴边、分组卡片；日志页改成时间轴，按级别着色，可「只看异常」。
+- 设置改为分组列表积木；关于并入设置子级；可开关显示包名 / 版本 / 设备 / API 等信息；支持一键「恢复默认设置」。
+
+**提权**
+
+- 支持 root 与 Shizuku 两条通道，同时可用时优先 root；可在设置里手动指定，选定的方式失效时自动退回自动模式。
+- 港版固件的心跳间隔更长，自动把检测周期放宽到 5 分钟、存活窗口放宽到 3 分钟、等 Ack 延长到 25 秒。
+
+**FCM 应用管理（第 4 个 tab）**
+
+- 扫描全部声明了 `com.google.android.c2dm.intent.RECEIVE` / `com.google.firebase.MESSAGING_EVENT` 的应用（本机 42 个）。
+- 下拉切换 全部 / 用户应用 / 系统应用；状态筛选 电池未优化 / 后台非活跃 / 通知关闭；支持按名称或包名搜索。
+- 单个应用可一键：加入电池白名单、设为活跃分组、允许后台运行、强行停止、启动应用、移出白名单 / 恢复后台默认、
+  打开通知设置、应用信息；也支持整批「一键优化」。
+- 守护程序侧「自动维持」：按清单每轮复检 Doze 白名单，standby 分组与 stopped 标志每轮轮换抽查 1/6，
+  被系统改回去就改回来（`app_whitelist_fixes` / `app_bucket_fixes` / `app_unstop_fixes`）。
+
+**与 fcmfix 的关系**
+
+[kooritea/fcmfix](https://github.com/kooritea/fcmfix) 用 LSPosed hook `system_server`，
+给发往目标包的 FCM 广播补 `FLAG_INCLUDE_STOPPED_PACKAGES`。本项目不注入系统进程，改用 root 直接清掉 stopped 标志
+（`dumpsys package` 读、`cmd package unstop` 复位），效果等价且不依赖 LSPosed；设置里仍会显示 fcmfix 是否安装。
 
 ## 安装与使用
 
@@ -147,11 +183,23 @@ app/        「FCM 监控」安卓 App（Kotlin，无第三方 UI 库）
 docs/       原理说明与截图
 ```
 
-## 开发者
+## 致谢
 
-项目开发：Sl11p &lt;renzhengfei@msn.com&gt;
+这个项目能存在，主要功劳不在我。
 
-同作者的另一个项目：[esim-local-manager](https://github.com/Laiqingde/esim-local-manager)，解除三星国行手机的 eSIM 区域和数量限制。
+- **Sl11p** —— 原作 `fcm-keeper` 的作者。三星 `GmsAlarmManager` 联网拦截的放开方式、心跳与假在线判定、
+  hosts 自动换地址、Samsung 事务码 91/92 的用法，全部来自原作的分析与实现。可以说没有原作就没有这个 App。
+  联系邮箱：renzhengfei@msn.com
+- **Laiqingde** —— 上游仓库的维护者，本分支直接 fork 自 `Laiqingde/fcm-keeper`。
+- **kooritea** —— [fcmfix](https://github.com/kooritea/fcmfix) 的作者。「向已停止的应用投递 FCM 广播」这个问题的
+  定位来自该模块；本分支用 root 清 stopped 标志复刻了它的核心能力。
+- **Rikka** —— [Shizuku](https://github.com/RikkaApps/Shizuku)。没有它，没有 root 的设备就只能看着监控页发呆。
+- **LSPosed / KernelSU / Magisk** —— 模块与 root 生态的基石，也是本项目的测试环境。
+- 以及所有在 issue 里反馈过港版、国行差异与耗电情况的人。
+
+本分支的界面与功能改动：**XqFeng**。
+
+原作同作者的另一个项目：[esim-local-manager](https://github.com/Laiqingde/esim-local-manager)，解除三星国行手机的 eSIM 区域和数量限制。
 
 ## 许可证
 

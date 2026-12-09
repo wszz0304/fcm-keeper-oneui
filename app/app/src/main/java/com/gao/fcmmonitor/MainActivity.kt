@@ -383,6 +383,9 @@ class MainActivity : Activity() {
                 this, "选定的 $name 当前不可用，已切回自动（root 优先）", android.widget.Toast.LENGTH_LONG
             ).show()
         }
+        if (!prefs.getBoolean(MonitorService.KEY_WELCOME, false)) {
+            showWelcome()
+        }
         MonitorService.ensureRunning(this)
         if (Priv.shizukuRunning()) {
             runCatching { Shizuku.addRequestPermissionResultListener(shizukuListener) }
@@ -1865,12 +1868,75 @@ class MainActivity : Activity() {
                 setTextIsSelectable(true)
                 setLineSpacing(px(2).toFloat(), 1f)
                 setPadding(0, px(16), 0, px(8))
-                text = "项目开发：Sl11p <renzhengfei@msn.com>\n功能改动：XqFeng"
+                text = "项目开发：Sl11p <renzhengfei@msn.com>\n" +
+                    "上游仓库：Laiqingde/fcm-keeper\n" +
+                    "致谢：kooritea（fcmfix）、Rikka（Shizuku）、LSPosed / KernelSU / Magisk\n" +
+                    "功能改动：XqFeng"
             })
         }
         AlertDialog.Builder(this).setTitle("关于")
             .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("关闭", null).styledShow()
+    }
+
+    /** 首次打开的欢迎页：说清楚这个 App 现在能做什么，并把原作与依赖的功劳写明白。 */
+    private fun showWelcome() {
+        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
+        fun block(title: String, body: String) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, px(14), 0, 0)
+            addView(text(13f, pal.textPrimary, true).apply { text = title })
+            addView(text(13f, pal.textSecondary).apply {
+                text = body
+                setLineSpacing(px(3).toFloat(), 1f)
+                setPadding(0, px(6), 0, 0)
+            })
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(22), px(18), px(22), px(24))
+            addView(ImageView(this@MainActivity).apply {
+                setImageDrawable(packageManager.getApplicationIcon(applicationInfo))
+            }, LinearLayout.LayoutParams(px(56), px(56)))
+            addView(text(20f, pal.textPrimary, true).apply {
+                text = "欢迎使用 FCM 监控"; setPadding(0, px(10), 0, 0)
+            })
+            addView(text(12f, pal.textSecondary).apply {
+                text = "版本 $ver"; setPadding(0, px(2), 0, 0)
+            })
+            addView(block(
+                "它解决的问题",
+                "国行 / 港版三星会在「没充电、访问不了 Google」时切断 Google Play 服务的联网，" +
+                    "推送于是中断或积压；移动网络下的长连接还容易假在线。本应用内置一个守护程序，" +
+                    "发现被拦截就放开，替 Google Play 服务发心跳，假在线就强制重连，必要时换一个能直连的推送服务器。"
+            ))
+            addView(block(
+                "现在能做什么",
+                "· 首页显示推送是否正常、延迟散点图、连接与拦截时间带，点图表进详细模式可缩放\n" +
+                    "· 推送列表 100 条一页、可折叠分组；日志页按时间轴排列，可只看异常\n" +
+                    "· 「应用」页列出所有支持 FCM 的应用：按用户/系统切换、按电池与通知状态筛选、搜索、一键优化，" +
+                    "单个应用可强停、启动、加/移出白名单\n" +
+                    "· 守护程序按清单自动维持电池白名单、活跃分组，并把被强停的应用恢复正常\n" +
+                    "· root 与 Shizuku 双通道，优先 root；设置里可手动指定，失效时自动退回\n" +
+                    "· 深色 / 浅色 / 跟随系统，状态栏与底部导航都会自己适配"
+            ))
+            addView(block(
+                "致谢",
+                "原作：Sl11p（fcm-keeper，项目开发 <renzhengfei@msn.com>）\n" +
+                    "上游仓库：Laiqingde/fcm-keeper\n" +
+                    "kooritea：fcmfix，「放行发给已停止应用的 FCM 广播」的思路来自它\n" +
+                    "Rikka：Shizuku，没有 root 时的执行通道\n" +
+                    "LSPosed / KernelSU / Magisk：模块与 root 生态，也是测试环境\n" +
+                    "本分支的界面与功能改动：XqFeng"
+            ))
+        }
+        AlertDialog.Builder(this)
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("开始使用") { _, _ ->
+                prefs.edit().putBoolean(MonitorService.KEY_WELCOME, true).apply()
+            }
+            .setCancelable(false)
+            .styledShow()
     }
 
     private fun runAction(label: String, block: () -> Keeper.Result) {
@@ -1912,6 +1978,11 @@ class MainActivity : Activity() {
             "提权方式：默认自动（root 优先），也可以在设置里固定用 root 或 Shizuku；选定的方式不可用时会自动退回。" +
             "只有 Shizuku 时能照常监控与重连，改防火墙 / hosts 仍需 root。\n\n" +
             "港版适配：港版固件的 FCM 心跳间隔更长，守护程序自动把检测周期放宽到 5 分钟、" +
-            "存活窗口放宽到 3 分钟，并把等 Ack 的时间延长到 25 秒，避免正常的空闲心跳被误判成假在线而反复重连。"
+            "存活窗口放宽到 3 分钟，并把等 Ack 的时间延长到 25 秒，避免正常的空闲心跳被误判成假在线而反复重连。\n\n" +
+            "应用管理：扫描所有支持 FCM 的应用，可按 用户 / 系统 切换、按 电池未优化 / 后台非活跃 / 通知关闭 筛选，" +
+            "支持搜索、一键优化，以及强停、启动、加/移出白名单等单个操作；守护程序按清单自动维持电池白名单、" +
+            "活跃分组与被强停的 stopped 标志。\n\n" +
+            "致谢：Sl11p（原作 fcm-keeper）、Laiqingde（上游仓库）、kooritea（fcmfix，放行已停止应用广播的思路）、" +
+            "Rikka（Shizuku）、LSPosed / KernelSU / Magisk。"
     }
 }
