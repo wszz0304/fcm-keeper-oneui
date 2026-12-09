@@ -11,9 +11,14 @@
 与 Galaxy Note20 Ultra（SM-N9860，港版 TGY 移植 ONE UI 9 / Android 17，KernelSU-Next）上验证。
 
 <p>
-<img src="docs/images/home.png" width="270" alt="主页：状态、今日数字、推送延迟图">
-<img src="docs/images/charts.png" width="270" alt="连接时间带与最近推送">
-<img src="docs/images/about.png" width="270" alt="设置与关于（已并入设置子级）">
+<img src="docs/images/home.png" width="240" alt="首页：状态卡、今日数字、推送延迟 24 小时">
+<img src="docs/images/charts.png" width="240" alt="点图表进入详细模式，可双指缩放">
+<img src="docs/images/log.png" width="240" alt="事件日志：时间轴、按级别着色">
+</p>
+<p>
+<img src="docs/images/apps.png" width="240" alt="应用管理：全部/用户/系统切换与状态筛选">
+<img src="docs/images/settings.png" width="240" alt="设置：权限、外观、运行、桌面小组件">
+<img src="docs/images/widget.png" width="240" alt="桌面小组件：2×2 与 4×2，底色与 OneUI 电池小组件一致">
 </p>
 
 ---
