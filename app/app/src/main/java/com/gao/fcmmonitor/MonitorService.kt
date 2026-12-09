@@ -97,6 +97,11 @@ class MonitorService : Service() {
         const val PREFS = "fcm_monitor"
         const val KEY_AUTOSTART = "autostart"
         const val KEY_USER_STOPPED = "user_stopped"
+        // 外观：默认跟随系统，可按 App 单独强制浅色 / 深色
+        const val KEY_THEME = "theme"
+        const val THEME_SYSTEM = "system"
+        const val THEME_LIGHT = "light"
+        const val THEME_DARK = "dark"
 
         fun ensureRunning(ctx: Context) {
             runCatching { ctx.startForegroundService(Intent(ctx, MonitorService::class.java)) }

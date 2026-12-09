@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -18,6 +19,8 @@ import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -147,6 +150,23 @@ class MainActivity : Activity() {
             window.decorView.systemUiVisibility = if (darkBackground) 0 else
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
+    }
+
+    /** 外观默认跟随系统；只有在 App 内强制指定时才改写 uiMode，弹窗、对话框也会一起变。 */
+    override fun attachBaseContext(newBase: Context) {
+        val mode = newBase.getSharedPreferences(MonitorService.PREFS, Context.MODE_PRIVATE)
+            .getString(MonitorService.KEY_THEME, MonitorService.THEME_SYSTEM)
+            ?: MonitorService.THEME_SYSTEM
+        if (mode != MonitorService.THEME_LIGHT && mode != MonitorService.THEME_DARK) {
+            super.attachBaseContext(newBase)
+            return
+        }
+        val cfg = Configuration(newBase.resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                if (mode == MonitorService.THEME_DARK) Configuration.UI_MODE_NIGHT_YES
+                else Configuration.UI_MODE_NIGHT_NO
+        }
+        super.attachBaseContext(newBase.createConfigurationContext(cfg))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -498,9 +518,29 @@ class MainActivity : Activity() {
     }
 
     private fun showSettings() {
+        val modes = listOf(
+            MonitorService.THEME_SYSTEM to "跟随系统",
+            MonitorService.THEME_LIGHT to "浅色",
+            MonitorService.THEME_DARK to "深色"
+        )
+        var chosen = prefs.getString(MonitorService.KEY_THEME, MonitorService.THEME_SYSTEM) ?: MonitorService.THEME_SYSTEM
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(22), px(12), px(22), px(4))
+            addView(TextView(this@MainActivity).apply {
+                text = "外观"; textSize = 13f; setTextColor(pal.textSecondary)
+            })
+            addView(RadioGroup(this@MainActivity).apply {
+                orientation = RadioGroup.VERTICAL
+                modes.forEachIndexed { i, (mode, label) ->
+                    addView(RadioButton(this@MainActivity).apply {
+                        id = 1000 + i   // RadioGroup 靠 id 做互斥，不设 id 会同时选中
+                        text = label; textSize = 15f
+                        isChecked = mode == chosen
+                        setOnCheckedChangeListener { _, on -> if (on) chosen = mode }
+                    })
+                }
+            })
             addView(Switch(this@MainActivity).apply {
                 text = "取得 root 后自动启动守护进程"
                 textSize = 15f
@@ -513,7 +553,14 @@ class MainActivity : Activity() {
                 text = "开机后 App 在后台每分钟（亮屏时）探测一次 root，拿到后若守护进程没在运行就自动启动。\n在主页点「停止」后，本次开机内不再自动启动。"
             })
         }
-        AlertDialog.Builder(this).setTitle("设置").setView(box).setPositiveButton("完成", null).show()
+        AlertDialog.Builder(this).setTitle("设置").setView(box)
+            .setPositiveButton("完成") { _, _ ->
+                val old = prefs.getString(MonitorService.KEY_THEME, MonitorService.THEME_SYSTEM)
+                prefs.edit().putString(MonitorService.KEY_THEME, chosen).apply()
+                if (old != chosen) recreate()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun showAbout() {
