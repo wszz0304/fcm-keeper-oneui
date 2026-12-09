@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -118,6 +119,8 @@ fun SettingsScreen(
     var wText by remember { mutableStateOf(prefs.getString(Widget.KEY_TEXT, Widget.TEXT_AUTO) ?: Widget.TEXT_AUTO) }
     var pickWText by remember { mutableStateOf(false) }
     var pickPriv by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    var newVer by remember { mutableStateOf<Update.Res.New?>(null) }
     var resetAsk by remember { mutableStateOf(false) }
     val ignored = remember(st.raw) { requestBatteryIgnored() }
     val fcmCount by androidx.compose.runtime.produceState<Int?>(null) {
@@ -407,6 +410,26 @@ fun SettingsScreen(
         item {
             SettingsGroup("关于") {
                 row(
+                    "检查更新",
+                    subtitle = "手动检查，查到新版本会打开浏览器去 GitHub 下载；不强制、不后台轮询",
+                    value = if (checking) "检查中…" else "版本 $appVer",
+                    arrow = true
+                ) {
+                    if (checking) return@row
+                    checking = true
+                    scope.launch {
+                        val r = Update.check(appContext)
+                        checking = false
+                        when (r) {
+                            is Update.Res.New -> newVer = r
+                            is Update.Res.Latest -> onToast("已是最新版本 ${r.tag}")
+                            Update.Res.Unreachable -> onToast("连不上 GitHub，这次不检查更新")
+                            is Update.Res.Failed -> onToast(r.msg)
+                        }
+                    }
+                }
+
+                row(
                     "关于 FCM 监控",
                     subtitle = "项目说明、致谢与开发者",
                     value = "版本 $appVer",
@@ -421,6 +444,46 @@ fun SettingsScreen(
                 ) { resetAsk = true }
             }
         }
+    }
+
+    newVer?.let { v ->
+        AlertDialog(
+            onDismissRequest = { newVer = null },
+            title = { Text("发现新版本 ${v.tag}") },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                    Text(
+                        "当前 $appVer · 新版 ${v.tag}",
+                        color = pal.textSecondary.cc(),
+                        fontSize = 13.sp
+                    )
+                    if (v.notes.isNotEmpty()) {
+                        Text(
+                            v.notes,
+                            color = pal.textPrimary.cc(),
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(top = 10.dp)
+                        )
+                    }
+                    Text(
+                        "点「去下载」会用系统浏览器打开，装不装、什么时候装由你决定。",
+                        color = pal.textSecondary.cc(),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 10.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val url = v.url
+                    newVer = null
+                    Update.open(appContext, url)
+                }) { Text("去下载") }
+            },
+            dismissButton = {
+                TextButton(onClick = { newVer = null }) { Text("以后再说") }
+            }
+        )
     }
 
     if (pickTheme) {
