@@ -70,17 +70,25 @@ abstract class TimeChart(ctx: Context, protected val pal: Palette) : View(ctx) {
         val tz = java.util.TimeZone.getDefault().getOffset(vTo * 1000) / 1000
         var t = ((vFrom + tz) / step + 1) * step - tz
         axisText.textAlign = Paint.Align.CENTER
+        // 窗口右端就是「现在」时，最右一个刻度会和「现在」叠字，提前让出它的宽度
+        val nowMode = vTo >= to - 60
+        val nowW = if (nowMode) axisText.measureText("现在") else 0f
+        val labelLimit = if (nowMode) width - padR - nowW - 8 * dp else width - padR - 12 * dp
         var lastPx = -1e9f
+        var lastLabel = -1e9f
         while (t < vTo) {
             val px = x(t)
-            if (px - lastPx >= 46 * dp) {
+            val textW = axisText.measureText(hm(t))
+            if (px - lastPx >= 46 * dp && px + textW / 2 <= labelLimit) {
                 c.drawLine(px, y, px, y + 3 * dp, gridPaint)
                 c.drawText(hm(t), px, y + 15 * dp, axisText)
                 lastPx = px
+                lastLabel = px
             }
             t += step
         }
-        if (vTo >= to - 60) {
+        if (lastLabel > -1e8f) lastPx = lastLabel
+        if (nowMode) {
             axisText.textAlign = Paint.Align.RIGHT
             c.drawText("现在", width - padR, y + 15 * dp, axisText)
         }

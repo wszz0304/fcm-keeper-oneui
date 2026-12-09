@@ -362,6 +362,14 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        Priv.attach(this)
+        val reverted = Priv.normalizeOnStart()
+        if (reverted != null) {
+            val name = if (reverted == MonitorService.PRIV_SHIZUKU) "Shizuku" else "root"
+            android.widget.Toast.makeText(
+                this, "选定的 $name 当前不可用，已切回自动（root 优先）", android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
         MonitorService.ensureRunning(this)
         if (Priv.shizukuRunning()) {
             runCatching { Shizuku.addRequestPermissionResultListener(shizukuListener) }
@@ -862,10 +870,48 @@ class MainActivity : Activity() {
             val shRun = Priv.shizukuRunning()
             val shGranted = Priv.shizukuGranted()
             settingsRow(
+                this, "提权方式",
+                subtitle = when (Priv.preferred()) {
+                    MonitorService.PRIV_ROOT -> "只用 root；root 不可用时退回自动"
+                    MonitorService.PRIV_SHIZUKU -> "只用 Shizuku；未授权时退回自动"
+                    else -> "默认：root 优先，没有 root 时自动用 Shizuku"
+                },
+                value = when (Priv.preferred()) {
+                    MonitorService.PRIV_ROOT -> "仅 root"
+                    MonitorService.PRIV_SHIZUKU -> "仅 Shizuku"
+                    else -> "自动"
+                },
+                arrow = true
+            ) {
+                val keys = arrayOf(
+                    MonitorService.PRIV_AUTO, MonitorService.PRIV_ROOT, MonitorService.PRIV_SHIZUKU
+                )
+                val labels = arrayOf("自动（root 优先）", "仅 root", "仅 Shizuku")
+                val cur = keys.indexOf(Priv.preferred()).coerceAtLeast(0)
+                var picked = cur
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("提权方式")
+                    .setSingleChoiceItems(labels, cur) { _, which -> picked = which }
+                    .setPositiveButton("应用") { _, _ ->
+                        if (keys[picked] != keys[cur]) {
+                            Priv.setPreferred(keys[picked])
+                            settingsDlg?.dismiss()
+                            recreate()
+                        }
+                    }
+                    .setNegativeButton("取消", null)
+                    .styledShow()
+            }
+            settingsDivider(this)
+            settingsRow(
                 this, "当前授权",
-                subtitle = if (now == Priv.Mode.ROOT) "root 可用，完整功能（防火墙 / hosts / 杀连接）"
-                else if (now == Priv.Mode.SHIZUKU) "Shizuku 模式：只能监控与重连，改防火墙 / hosts 需要 root"
-                else "未取得 root，也没有 Shizuku 授权",
+                subtitle = when {
+                    now == Priv.Mode.ROOT -> "root 可用，完整功能（防火墙 / hosts / 杀连接）"
+                    now == Priv.Mode.SHIZUKU && Priv.effectiveRoot() ->
+                        "Shizuku 授权，且它的服务端是 root，完整功能可用"
+                    now == Priv.Mode.SHIZUKU -> "Shizuku 模式：只能监控与重连，改防火墙 / hosts 需要 root"
+                    else -> "未取得 root，也没有 Shizuku 授权"
+                },
                 value = now.label
             )
             settingsDivider(this)
@@ -882,7 +928,10 @@ class MainActivity : Activity() {
                 }
             } else {
                 settingsRow(
-                    this, "Shizuku", subtitle = "已授权；两种都可用时优先走 root", value = "已连接", arrow = true
+                    this, "Shizuku",
+                    subtitle = if (Priv.effectiveRoot()) "已授权（服务端为 root，通道里等同 root）"
+                    else "已授权（shell 身份，仅监控与重连）",
+                    value = "已连接", arrow = true
                 ) {
                     Thread {
                         val r = Priv.shizukuSelfCheck()
@@ -932,7 +981,15 @@ class MainActivity : Activity() {
                 checked = prefs.getBoolean(MonitorService.KEY_AUTOSTART, true)
             ) { on -> prefs.edit().putBoolean(MonitorService.KEY_AUTOSTART, on).apply() }
             settingsDivider(this)
-            settingsRow(this, "守护进程", subtitle = "受 root / Shizuku 托管常驻，每 3 分钟检查一次 GCM 状态", value = daemonVer)
+            val region = last?.optJSONObject("status")?.optString("region").orEmpty()
+            val ivl = last?.optJSONObject("status")?.optInt("interval_s", 0) ?: 0
+            val ivlText = if (ivl > 0) "每 ${ivl / 60} 分钟" else "每 3 分钟"
+            settingsRow(
+                this, "守护进程",
+                subtitle = if (region == "HK") ivlText + "检查一次（港版已放宽，避免误判假在线）"
+                else ivlText + "检查一次 GCM 状态；受 root / Shizuku 托管常驻",
+                value = daemonVer
+            )
         }
 
         settingsHeader(content, "关于")
@@ -1018,12 +1075,16 @@ class MainActivity : Activity() {
         private const val GROUP_SIZE = 20
         private const val PAGE_GROUPS = 5
 
-        private const val ABOUT = "让国行三星手机在不开代理的情况下也能及时收到 Google 推送（FCM）。\n\n" +
+        private const val ABOUT = "让三星手机在不开代理的情况下也能及时收到 Google 推送（FCM）。\n\n" +
             "三星国行系统在「没充电且访问不了 Google」时会切断 Google Play 服务的联网，" +
-            "推送因此中断或积压。本应用内置一个 root 守护程序：每 3 分钟检查一次，" +
+            "推送因此中断或积压。本应用内置一个守护程序：每 3 分钟检查一次（港版 5 分钟），" +
             "发现被拦截就放开；替 Google Play 服务发心跳，连接假在线时强制重连；" +
             "必要时自动换一个能直连的推送服务器地址。\n\n" +
-            "应用本身负责显示状态和图表、启动或停止守护程序；取得 root 后会自动拉起守护程序。" +
-            "应用被杀后台不影响保活。重启手机后需要重新取得 root。"
+            "应用本身负责显示状态和图表、启动或停止守护程序；取得 root 或 Shizuku 授权后会自动拉起守护程序。" +
+            "应用被杀后台不影响保活。重启手机后需要重新取得 root。\n\n" +
+            "提权方式：默认自动（root 优先），也可以在设置里固定用 root 或 Shizuku；选定的方式不可用时会自动退回。" +
+            "只有 Shizuku 时能照常监控与重连，改防火墙 / hosts 仍需 root。\n\n" +
+            "港版适配：港版固件的 FCM 心跳间隔更长，守护程序自动把检测周期放宽到 5 分钟、" +
+            "存活窗口放宽到 3 分钟，并把等 Ack 的时间延长到 25 秒，避免正常的空闲心跳被误判成假在线而反复重连。"
     }
 }

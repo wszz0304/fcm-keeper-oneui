@@ -1,5 +1,6 @@
 package com.gao.fcmmonitor
 
+import android.content.Context
 import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
 import java.io.File
@@ -27,8 +28,41 @@ object Priv {
 
     @Volatile private var rootOk: Boolean? = null
     @Volatile private var effRoot: Boolean? = null
+    @Volatile private var ctx: Context? = null
     @Volatile var mode: Mode = Mode.NONE
         private set
+
+    /** 绑一下 Application Context，用来读「提权方式」偏好；服务与界面启动时各调一次。 */
+    fun attach(c: Context) {
+        ctx = c.applicationContext
+    }
+
+    private fun prefs() = ctx?.getSharedPreferences(MonitorService.PREFS, Context.MODE_PRIVATE)
+
+    /** 用户选定的提权方式：auto（默认，root 优先）/ root / shizuku。 */
+    fun preferred(): String =
+        prefs()?.getString(MonitorService.KEY_PRIV, MonitorService.PRIV_AUTO) ?: MonitorService.PRIV_AUTO
+
+    fun setPreferred(v: String) {
+        prefs()?.edit()?.putString(MonitorService.KEY_PRIV, v)?.apply()
+        mode = Mode.NONE
+    }
+
+    /**
+     * 每次打开界面时校正一次：选定的方式不可用时退回「自动」，
+     * 免得用户看到「仅 Shizuku」却其实是 root 在干活。返回被退回的旧选项。
+     */
+    fun normalizeOnStart(): String? {
+        val p = preferred()
+        val bad = when (p) {
+            MonitorService.PRIV_ROOT -> !hasRoot()
+            MonitorService.PRIV_SHIZUKU -> !shizukuGranted()
+            else -> false
+        }
+        if (!bad) return null
+        setPreferred(MonitorService.PRIV_AUTO)
+        return p
+    }
 
     fun reset() {
         rootOk = null
@@ -85,12 +119,25 @@ object Priv {
         }.getOrElse { "申请失败：" + (it.message ?: it.javaClass.simpleName) }
     }
 
-    /** 解析当前可用的提权方式：两者都有时用 root。 */
+    /** 按用户选择解析实际可用的提权方式：默认自动（root 优先），选定的不可用时也退回自动。 */
     fun resolve(): Mode {
-        mode = when {
-            hasRoot() -> Mode.ROOT
-            shizukuGranted() -> Mode.SHIZUKU
-            else -> Mode.NONE
+        val pref = preferred()
+        mode = when (pref) {
+            MonitorService.PRIV_ROOT -> when {
+                hasRoot() -> Mode.ROOT
+                shizukuGranted() -> Mode.SHIZUKU
+                else -> Mode.NONE
+            }
+            MonitorService.PRIV_SHIZUKU -> when {
+                shizukuGranted() -> Mode.SHIZUKU
+                hasRoot() -> Mode.ROOT
+                else -> Mode.NONE
+            }
+            else -> when {
+                hasRoot() -> Mode.ROOT
+                shizukuGranted() -> Mode.SHIZUKU
+                else -> Mode.NONE
+            }
         }
         return mode
     }

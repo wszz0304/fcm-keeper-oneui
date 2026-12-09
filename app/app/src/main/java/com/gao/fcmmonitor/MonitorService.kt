@@ -28,6 +28,7 @@ class MonitorService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Priv.attach(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "FCM 状态", NotificationManager.IMPORTANCE_LOW)
@@ -100,6 +101,11 @@ class MonitorService : Service() {
         const val KEY_USER_STOPPED = "user_stopped"
         // 外观：默认跟随系统，可按 App 单独强制浅色 / 深色
         const val KEY_THEME = "theme"
+        // 提权方式：auto 默认（root 优先），可手动指定 root / Shizuku
+        const val KEY_PRIV = "priv_mode"
+        const val PRIV_AUTO = "auto"
+        const val PRIV_ROOT = "root"
+        const val PRIV_SHIZUKU = "shizuku"
         const val THEME_SYSTEM = "system"
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark"

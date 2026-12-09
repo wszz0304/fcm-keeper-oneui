@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const version = "0.7.0"
+const version = "0.8.0"
 
 // procRoot 为 true 表示守护程序以 root 运行（完整能力）；否则多半是以 shell 用户
 // 经 Shizuku 启动，只能读取状态和发广播，改防火墙 / hosts / 杀连接都做不了。
@@ -65,6 +65,8 @@ type Status struct {
 	HostsIPs        []string  `json:"hosts_ips,omitempty"`
 	Mode            string    `json:"mode"`
 	CanFix          bool      `json:"can_fix"`
+	Region          string    `json:"region,omitempty"`
+	IntervalS       int       `json:"interval_s,omitempty"`
 }
 
 type Keeper struct {
@@ -290,6 +292,7 @@ func lockSingle(dir string) (*os.File, error) {
 }
 
 func daemon(cfg Config) error {
+	region := applyRegion(&cfg)
 	if err := os.MkdirAll(cfg.Dir, 0755); err != nil {
 		return err
 	}
@@ -303,6 +306,8 @@ func daemon(cfg Config) error {
 	k.st.Version = version
 	k.st.Mode = modeName()
 	k.st.CanFix = procRoot
+	k.st.Region = region
+	k.st.IntervalS = int(cfg.Interval.Seconds())
 	k.hist = openHistory(cfg.Dir)
 	if b, err := os.ReadFile(cfg.Dir + "/hosts"); err == nil && mountedByUs(cfg.Dir+"/hosts") {
 		for _, l := range strings.Split(string(b), "\n") {
@@ -316,7 +321,8 @@ func daemon(cfg Config) error {
 		return err
 	}
 	k.st.Wakeable = wt.Wakeable
-	k.log("启动 v%s pid=%d 模式=%s 周期=%s 唤醒定时器=%v", version, os.Getpid(), k.st.Mode, cfg.Interval, wt.Wakeable)
+	k.log("启动 v%s pid=%d 模式=%s 区域=%s 周期=%s 唤醒定时器=%v",
+		version, os.Getpid(), k.st.Mode, region, cfg.Interval, wt.Wakeable)
 	lastZone := time.Now()
 	for {
 		acquireWakeLock(90 * time.Second)
@@ -373,7 +379,9 @@ func main() {
 		err = daemon(cfg)
 	case "once":
 		k := &Keeper{cfg: cfg, sh: &Shell{loc: localZone()}, drops: map[string][]time.Time{}}
+		region := applyRegion(&cfg)
 		k.st.Version, k.st.Mode, k.st.CanFix = version, modeName(), procRoot
+		k.st.Region, k.st.IntervalS = region, int(cfg.Interval.Seconds())
 		k.hist = openHistory(cfg.Dir)
 		k.cycle()
 		b, _ := json.MarshalIndent(k.st, "", "  ")
