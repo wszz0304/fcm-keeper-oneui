@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -13,6 +14,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -123,12 +125,35 @@ class MainActivity : Activity() {
         setPadding(0, 0, px(14), 0)
     }
 
+    /**
+     * 状态栏 / 导航栏跟随页面底色：浅色底用深色图标，深色底用浅色图标。
+     * 平台主题 DeviceDefault.DayNight 在三星上不会自动切换图标颜色，浅色底会出现白字看不清。
+     */
+    private fun applySystemBars() {
+        window.statusBarColor = pal.page
+        window.navigationBarColor = pal.page
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        val darkBackground = Color.luminance(pal.page) < 0.5f
+        if (Build.VERSION.SDK_INT >= 30) {
+            val c = window.insetsController ?: return
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            c.setSystemBarsAppearance(if (darkBackground) 0 else mask, mask)
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (darkBackground) 0 else
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pal = Palette(this)
         actionBar?.hide()
-        window.statusBarColor = pal.page
-        window.navigationBarColor = pal.page
+        applySystemBars()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -226,7 +251,9 @@ class MainActivity : Activity() {
         shell.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = rounded(pal.surface, 26)
+            background = rounded(pal.surface, 26).apply {
+                setStroke(px(1), if (pal.dark) 0x33FFFFFF else 0x1F000000)
+            }
             elevation = px(12).toFloat()
             setPadding(px(6), px(6), px(6), px(6))
         }
