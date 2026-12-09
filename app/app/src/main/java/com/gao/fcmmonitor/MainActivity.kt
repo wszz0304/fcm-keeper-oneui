@@ -124,7 +124,9 @@ class MainActivity : ComponentActivity() {
                     s = again.first
                     err = again.second
                 }
-                state = parseState(s, err)
+                val st = parseState(s, err)
+                state = st
+                Widget.push(this@MainActivity, st)
                 delay(10_000)
             }
         }

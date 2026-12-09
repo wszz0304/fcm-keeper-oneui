@@ -75,6 +75,14 @@ App 被杀后台**不影响**保活，守护程序是独立的 root 进程。
   分隔线由 `SettingsGroup` 自动插，不用再手写 `HRule`；需要特殊内容用 `custom { … }`。
 - 加一个页面：在 `ui/Model.kt` 的 `Route` 里加一项，再到 `MainActivity.App()` 的 `when (route)` 里挂一个 `@Composable` 分支即可。
 
+**桌面小组件**
+
+- 两种尺寸：**2×2**（状态 + 直连/已连时长 + 今日推送 + 断线/放开 + 更新时间）与 **4×2**（状态 + 提权方式 + 手动刷新 + 三列计数 + 页脚）。
+- 背景三选：**自动**（按桌面壁纸配色决定）、**全透明**、**白玻璃**（20/40/60/80/100 五档透明度）；文字颜色自动 / 白 / 黑。
+- 「自动」读三星 `/data/system/users/0/wallpaper_colors_info/home_phone.xml` 的区域平均色判亮暗：亮壁纸用 60% 白玻璃、暗壁纸用 40%，透明度 ≥ 20 时统一深色字保证对比；非三星 ROM 退到系统深浅色。
+- 实时刷新：App 前台 10 秒、常驻服务 60 秒各推一次；点 ↻ / 亮屏 / 解锁会立刻重取；App 不在时每 5 分钟兜底。取不到新数据就沿用上次快照。
+- 添加：设置 → 桌面小组件 → 「添加 2×2 / 添加 4×2」，或在桌面长按空白处手动添加。
+
 **提权**
 
 - 支持 root 与 Shizuku 两条通道，同时可用时优先 root；可在设置里手动指定，选定的方式失效时自动退回自动模式。
@@ -188,7 +196,7 @@ daemon/     守护程序（Go，交叉编译为 arm64 静态二进制）
   snapshot.go   给 App 的状态快照
   wake_linux.go 能唤醒 CPU 的定时器与 wakelock
 scripts/    start.sh / stop.sh
-app/        「FCM 监控」安卓 App（Kotlin + Jetpack Compose；图表为自绘 View）
+app/        「FCM 监控」安卓 App（Kotlin + Jetpack Compose；图表为自绘 View；Widget.kt 为桌面小组件）
 docs/       原理说明与截图
 ```
 

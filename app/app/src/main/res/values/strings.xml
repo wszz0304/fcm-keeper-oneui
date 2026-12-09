@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">FCM 监控</string>
+    <string name="widget_label_wide">FCM 监控 · 4×2</string>
+    <string name="widget_label_small">FCM 监控 · 2×2</string>
+    <string name="widget_desc_wide">状态 + 今日推送 / 断线 / 放开拦截，点按进 App</string>
+    <string name="widget_desc_small">状态点 + 今日推送，紧凑 2×2，点按进 App</string>
 </resources>

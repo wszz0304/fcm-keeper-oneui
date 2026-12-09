@@ -110,6 +110,12 @@ fun SettingsScreen(
     var keep by remember { mutableStateOf(prefs.getBoolean(MonitorService.KEY_APPS_KEEP, true)) }
     var privPref by remember { mutableStateOf(Priv.preferred()) }
     var pickTheme by remember { mutableStateOf(false) }
+    var wBg by remember { mutableStateOf(prefs.getString(Widget.KEY_BG, Widget.BG_AUTO) ?: Widget.BG_AUTO) }
+    var wAlpha by remember { mutableStateOf(prefs.getString(Widget.KEY_ALPHA, Widget.ALPHA_AUTO) ?: Widget.ALPHA_AUTO) }
+    var pickWBg by remember { mutableStateOf(false) }
+    var pickWAlpha by remember { mutableStateOf(false) }
+    var wText by remember { mutableStateOf(prefs.getString(Widget.KEY_TEXT, Widget.TEXT_AUTO) ?: Widget.TEXT_AUTO) }
+    var pickWText by remember { mutableStateOf(false) }
     var pickPriv by remember { mutableStateOf(false) }
     var resetAsk by remember { mutableStateOf(false) }
     val ignored = remember(st.raw) { requestBatteryIgnored() }
@@ -235,6 +241,79 @@ fun SettingsScreen(
         }
 
         item {
+            SettingsGroup("桌面小组件") {
+                row(
+                    "添加 2×2",
+                    subtitle = "状态点 + 一句话状态 + 今日推送，塞在角落看",
+                    value = "添加",
+                    arrow = true
+                ) {
+                    if (!BaseWidget.requestPin(appContext, WidgetSmallProvider::class.java)) {
+                        onToast("当前启动器不支持一键添加，请在桌面长按空白处 → 小组件 → FCM 监控")
+                    }
+                }
+
+                row(
+                    "添加 4×2",
+                    subtitle = "再多两列：今日断线 / 放开拦截；App 在跑时约 1 分钟刷一次，否则 5 分钟兜底",
+                    value = "添加",
+                    arrow = true
+                ) {
+                    if (!BaseWidget.requestPin(appContext, WidgetWideProvider::class.java)) {
+                        onToast("当前启动器不支持一键添加，请在桌面长按空白处 → 小组件 → FCM 监控")
+                    }
+                }
+
+                row(
+                    "背景",
+                    subtitle = when (wBg) {
+                        Widget.BG_NONE -> "全透明，只留文字和阴影"
+                        Widget.BG_GLASS -> "白色玻璃，圆角 + 细描边，压得住花壁纸"
+                        else -> Widget.autoSummary(appContext)
+                    },
+                    value = when (wBg) {
+                        Widget.BG_NONE -> "全透明"
+                        Widget.BG_GLASS -> "白玻璃"
+                        else -> "自动"
+                    },
+                    arrow = true
+                ) { pickWBg = true }
+
+                row(
+                    "玻璃透明度",
+                    subtitle = if (wBg == Widget.BG_GLASS) "白玻璃的不透明度；改完立刻重画"
+                    else "只在「背景 = 白玻璃」时生效（自动模式按壁纸深浅取 60% 或全透明）",
+                    value = when (wAlpha) {
+                        Widget.ALPHA_AUTO -> "自动"
+                        else -> "$wAlpha%"
+                    },
+                    arrow = true
+                ) { pickWAlpha = true }
+
+                row(
+                    "文字颜色",
+                    subtitle = "自动＝按背景深浅决定；看不清时也可以强制白色或深色字",
+                    value = when (wText) {
+                        Widget.TEXT_WHITE -> "白色字"
+                        Widget.TEXT_BLACK -> "深色字"
+                        else -> "自适应"
+                    },
+                    arrow = true
+                ) { pickWText = true }
+
+                row(
+                    "立即刷新",
+                    subtitle = "平时跟着 App 轮询和亮屏自动刷，这里强制拉一次",
+                    value = "刷新",
+                    arrow = true
+                ) {
+                    Widget.refresh(appContext)
+                    onToast("已请求刷新小组件")
+                }
+            }
+        }
+
+        item {
             SettingsGroup("电池与后台") {
                 row(
                     "本应用的电池优化",
@@ -342,6 +421,54 @@ fun SettingsScreen(
             }
         }
     }
+    if (pickWBg) {
+        val vals = listOf(Widget.BG_AUTO, Widget.BG_NONE, Widget.BG_GLASS)
+        val cur = vals.indexOf(wBg).coerceAtLeast(0)
+        ChoiceDialog(
+            "小组件背景",
+            listOf("自动（按壁纸深浅）", "全透明（只留文字）", "白色玻璃"),
+            cur,
+            { pickWBg = false }
+        ) { i ->
+            pickWBg = false
+            wBg = vals[i]
+            prefs.edit().putString(Widget.KEY_BG, wBg).apply()
+            Widget.repaint(appContext)
+        }
+    }
+
+    if (pickWAlpha) {
+        val vals = listOf(Widget.ALPHA_AUTO, "20", "40", "60", "80", "100")
+        val cur = vals.indexOf(wAlpha).coerceAtLeast(0)
+        ChoiceDialog(
+            "玻璃透明度",
+            listOf("自动（60%）", "20%（很淡）", "40%", "60%（默认）", "80%", "100%（实心）"),
+            cur,
+            { pickWAlpha = false }
+        ) { i ->
+            pickWAlpha = false
+            wAlpha = vals[i]
+            prefs.edit().putString(Widget.KEY_ALPHA, wAlpha).apply()
+            Widget.repaint(appContext)
+        }
+    }
+
+    if (pickWText) {
+        val vals = listOf(Widget.TEXT_AUTO, Widget.TEXT_WHITE, Widget.TEXT_BLACK)
+        val cur = vals.indexOf(wText).coerceAtLeast(0)
+        ChoiceDialog(
+            "小组件文字颜色",
+            listOf("自动（按背景深浅）", "浅色字（深色壁纸）", "深色字（浅色壁纸）"),
+            cur,
+            { pickWText = false }
+        ) { i ->
+            pickWText = false
+            wText = vals[i]
+            prefs.edit().putString(Widget.KEY_TEXT, wText).apply()
+            Widget.repaint(appContext)
+        }
+    }
+
     if (pickPriv) {
         val keys = arrayOf(MonitorService.PRIV_AUTO, MonitorService.PRIV_ROOT, MonitorService.PRIV_SHIZUKU)
         val cur = keys.indexOf(privPref).coerceAtLeast(0)

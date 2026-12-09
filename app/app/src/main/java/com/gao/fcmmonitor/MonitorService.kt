@@ -68,6 +68,7 @@ class MonitorService : Service() {
                     Keeper.snapshot().let { snap = it.first; err = it.second }
                 }
                 nm.notify(NOTIF_ID, build(summarize(snap, err)))
+                Widget.push(this@MonitorService, parseState(snap, err))
             }
             delay(60_000)
         }
