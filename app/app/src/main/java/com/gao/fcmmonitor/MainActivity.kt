@@ -78,6 +78,7 @@ class MainActivity : Activity() {
 
     // 悬浮导航：下滑时收起，上滑时出现
     private lateinit var navBar: LinearLayout
+    private var settingsDlg: AlertDialog? = null
     private var navHidden = false
     private var lastScrollY = 0
 
@@ -715,50 +716,174 @@ class MainActivity : Activity() {
         }
     }
 
+    // ── 设置（分组列表，后续加项只需在对应分组里再 add 一行）──
+
+    /** 分组标题：小号次要色 + 上间距，模仿系统设置页的分组感 */
+    private fun settingsHeader(parent: LinearLayout, title: String, first: Boolean = false) {
+        parent.addView(text(12f, pal.textSecondary, true).apply {
+            text = title
+            setPadding(px(6), px(if (first) 4 else 18), px(6), px(8))
+        })
+    }
+
+    /** 一组圆角卡片，行与行之间用 1dp 分隔线 */
+    private fun settingsGroup(parent: LinearLayout): LinearLayout {
+        val g = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = px(16).toFloat()
+                setColor(pal.surface)
+                setStroke(px(1), pal.grid)
+            }
+            clipToOutline = true
+        }
+        parent.addView(g, LinearLayout.LayoutParams(-1, -2))
+        return g
+    }
+
+    private fun settingsDivider(parent: LinearLayout) {
+        parent.addView(View(this).apply { setBackgroundColor(pal.grid) },
+            LinearLayout.LayoutParams(-1, px(1)).apply { leftMargin = px(16) })
+    }
+
+    /** 普通设置行：标题（+ 说明）+ 右侧取值 + 可选箭头，整行可点 */
+    private fun settingsRow(
+        parent: LinearLayout,
+        title: String,
+        subtitle: String? = null,
+        value: String? = null,
+        arrow: Boolean = false,
+        onClick: (() -> Unit)? = null
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(16), px(13), px(16), px(13))
+            minimumHeight = px(56)
+            if (onClick != null) {
+                isClickable = true
+                setOnClickListener { onClick() }
+            }
+        }
+        row.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(text(15f, pal.textPrimary).apply { text = title })
+            if (subtitle != null) addView(text(12f, pal.textSecondary).apply {
+                text = subtitle
+                setPadding(0, px(3), 0, 0)
+            })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (value != null) row.addView(text(13f, pal.textSecondary).apply {
+            text = value
+            gravity = Gravity.END
+            setPadding(px(10), 0, 0, 0)
+        })
+        if (arrow) row.addView(text(16f, pal.textSecondary).apply {
+            text = "›"
+            setPadding(px(6), 0, 0, 0)
+        })
+        parent.addView(row, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    /** 开关行：右侧 Switch，点击整行也能切换 */
+    private fun settingsSwitchRow(
+        parent: LinearLayout,
+        title: String,
+        subtitle: String? = null,
+        checked: Boolean,
+        onChange: (Boolean) -> Unit
+    ) {
+        val sw = Switch(this).apply {
+            isChecked = checked
+            setOnCheckedChangeListener { _, on -> onChange(on) }
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(16), px(13), px(12), px(13))
+            minimumHeight = px(56)
+            isClickable = true
+            setOnClickListener { sw.isChecked = !sw.isChecked }
+        }
+        row.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(text(15f, pal.textPrimary).apply { text = title })
+            if (subtitle != null) addView(text(12f, pal.textSecondary).apply {
+                text = subtitle
+                setPadding(0, px(3), px(0), 0)
+            })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(sw, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(12) })
+        parent.addView(row, LinearLayout.LayoutParams(-1, -2))
+    }
+
     private fun showSettings() {
         showNav()
-        val modes = listOf(
-            MonitorService.THEME_SYSTEM to "跟随系统",
-            MonitorService.THEME_LIGHT to "浅色",
-            MonitorService.THEME_DARK to "深色"
-        )
-        var chosen = prefs.getString(MonitorService.KEY_THEME, MonitorService.THEME_SYSTEM) ?: MonitorService.THEME_SYSTEM
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(px(22), px(12), px(22), px(4))
-            addView(TextView(this@MainActivity).apply {
-                text = "外观"; textSize = 13f; setTextColor(pal.textSecondary)
-            })
-            addView(RadioGroup(this@MainActivity).apply {
-                orientation = RadioGroup.VERTICAL
-                modes.forEachIndexed { i, (mode, label) ->
-                    addView(RadioButton(this@MainActivity).apply {
-                        id = 1000 + i   // RadioGroup 靠 id 做互斥，不设 id 会同时选中
-                        text = label; textSize = 15f
-                        isChecked = mode == chosen
-                        setOnCheckedChangeListener { _, on -> if (on) chosen = mode }
-                    })
-                }
-            })
-            addView(Switch(this@MainActivity).apply {
-                text = "取得 root 后自动启动守护进程"
-                textSize = 15f
-                isChecked = prefs.getBoolean(MonitorService.KEY_AUTOSTART, true)
-                setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(MonitorService.KEY_AUTOSTART, on).apply() }
-            })
-            addView(TextView(this@MainActivity).apply {
-                textSize = 13f
-                setPadding(0, px(10), 0, 0)
-                text = "开机后 App 在后台每分钟（亮屏时）探测一次 root，拿到后若守护进程没在运行就自动启动。\n在主页点「停止」后，本次开机内不再自动启动。"
-            })
+        val themeNow = prefs.getString(MonitorService.KEY_THEME, MonitorService.THEME_SYSTEM)
+            ?: MonitorService.THEME_SYSTEM
+        val themeLabel = when (themeNow) {
+            MonitorService.THEME_LIGHT -> "浅色"
+            MonitorService.THEME_DARK -> "深色"
+            else -> "跟随系统"
         }
-        AlertDialog.Builder(this).setTitle("设置").setView(box)
-            .setPositiveButton("完成") { _, _ ->
-                val old = prefs.getString(MonitorService.KEY_THEME, MonitorService.THEME_SYSTEM)
-                prefs.edit().putString(MonitorService.KEY_THEME, chosen).apply()
-                if (old != chosen) recreate()
+        val appVer = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
+        val daemonVer = last?.optJSONObject("status")?.optString("version").orEmpty().ifEmpty { "未运行" }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(12), px(6), px(12), px(8))
+        }
+
+        settingsHeader(content, "外观", first = true)
+        settingsGroup(content).apply {
+            settingsRow(
+                this, "主题",
+                subtitle = "跟随系统时随系统深色模式自动切换",
+                value = themeLabel, arrow = true
+            ) {
+                val modes = arrayOf("跟随系统", "浅色", "深色")
+                val keys = arrayOf(
+                    MonitorService.THEME_SYSTEM, MonitorService.THEME_LIGHT, MonitorService.THEME_DARK
+                )
+                val cur = keys.indexOf(themeNow).coerceAtLeast(0)
+                var picked = cur
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("主题")
+                    .setSingleChoiceItems(modes, cur) { _, which -> picked = which }
+                    .setPositiveButton("应用") { _, _ ->
+                        if (keys[picked] != themeNow) {
+                            prefs.edit().putString(MonitorService.KEY_THEME, keys[picked]).apply()
+                            settingsDlg?.dismiss()
+                            recreate()
+                        }
+                    }
+                    .setNegativeButton("取消", null)
+                    .styledShow()
             }
-            .setNegativeButton("取消", null)
+        }
+
+        settingsHeader(content, "运行")
+        settingsGroup(content).apply {
+            settingsSwitchRow(
+                this, "自动启动守护进程",
+                subtitle = "拿到 root 后自动拉起；主页点「停止」后本次开机内不再自动启动",
+                checked = prefs.getBoolean(MonitorService.KEY_AUTOSTART, true)
+            ) { on -> prefs.edit().putBoolean(MonitorService.KEY_AUTOSTART, on).apply() }
+        }
+
+        settingsHeader(content, "关于")
+        settingsGroup(content).apply {
+            settingsRow(this, "守护进程", subtitle = "root 常驻，每 3 分钟检查一次 GCM 状态", value = daemonVer)
+            settingsDivider(this)
+            settingsRow(this, "App 版本", value = appVer)
+        }
+
+        settingsDlg = AlertDialog.Builder(this).setTitle("设置")
+            .setView(ScrollView(this).apply {
+                isFillViewport = true
+                addView(content)
+            })
+            .setPositiveButton("完成", null)
             .styledShow()
     }
 
