@@ -17,7 +17,7 @@ fun dur(sec: Long): String = when {
  * 本次连接从什么时候开始。dumpsys 的事件里常有 Connected 记录，取不到时
  * 退回按 history 采样找最后一段连续在线的起点，这样守护进程重启也不会丢。
  */
-private fun connectedSince(s: JSONObject): Long {
+internal fun connectedSince(s: JSONObject): Long {
     val g = s.optJSONObject("gcm") ?: return 0
     val direct = g.optLong("connected_at")
     if (direct > 0) return direct

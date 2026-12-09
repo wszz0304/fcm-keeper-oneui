@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -348,7 +350,7 @@ class MainActivity : Activity() {
         }
         navBar = nav
         for ((label, fn) in listOf<Pair<String, () -> Unit>>(
-            "详情" to ::showDetails, "日志" to ::showLog, "设置" to ::showSettings
+            "详情" to ::showDetails, "日志" to { showLog() }, "设置" to ::showSettings
         )) nav.addView(text(14f, pal.textPrimary, true).apply {
             text = label; gravity = Gravity.CENTER
             setPadding(0, px(11), 0, px(11))
@@ -697,6 +699,124 @@ class MainActivity : Activity() {
         })
     }
 
+    // ── 详情 / 日志：整屏面板，分组卡片 + 左标签右取值，长的值自动换行 ──
+
+    /** 一行「标签 + 取值」，tone：0 普通、1 正常、2 注意、3 异常 */
+    private class KV(val k: String, val v: String, val tone: Int = 0)
+
+    private fun toneColor(t: Int) = when (t) {
+        1 -> pal.level(Level.OK)
+        2 -> pal.level(Level.WARN)
+        3 -> pal.level(Level.BAD)
+        else -> pal.textPrimary
+    }
+
+    /** 分组卡片：小标题 + 圆角卡片，行间 1dp 分隔线 */
+    private fun detailGroup(parent: LinearLayout, title: String, rows: List<KV>, first: Boolean = false) {
+        if (rows.isEmpty()) return
+        parent.addView(text(12f, pal.textSecondary, true).apply {
+            text = title
+            setPadding(px(6), px(if (first) 16 else 18), px(6), px(8))
+        })
+        val g = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = px(16).toFloat()
+                setColor(pal.surface)
+                setStroke(px(1), pal.grid)
+            }
+            clipToOutline = true
+        }
+        parent.addView(g, LinearLayout.LayoutParams(-1, -2))
+        rows.forEachIndexed { i, kv ->
+            if (i > 0) g.addView(View(this).apply { setBackgroundColor(pal.grid) },
+                LinearLayout.LayoutParams(-1, px(1)).apply { leftMargin = px(16) })
+            g.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(16), px(12), px(16), px(12))
+                addView(text(13f, pal.textSecondary).apply { text = kv.k },
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                addView(text(13f, toneColor(kv.tone), kv.tone != 0).apply {
+                    text = kv.v
+                    gravity = Gravity.END
+                    setLineSpacing(px(2).toFloat(), 1f)
+                }, LinearLayout.LayoutParams(0, -2, 1.4f))
+            })
+        }
+    }
+
+    /** 整屏面板：页头（标题 + 动作）+ 内容 + 可选页脚，和图表详情页同一套观感 */
+    private fun openSheet(
+        title: String,
+        actions: List<Pair<String, () -> Unit>>,
+        content: View,
+        footer: View? = null
+    ): Dialog {
+        val dlg = Dialog(this)
+        val head = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text(17f, pal.textPrimary, true).apply { text = title },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            actions.forEach { (label, fn) ->
+                addView(linkChip(label).apply { setOnClickListener { fn() } },
+                    LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) })
+            }
+            addView(linkChip("关闭").apply { setOnClickListener { dlg.dismiss() } })
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(pal.page)
+            setPadding(px(16), px(10), px(16), px(10))
+            addView(head)
+            addView(View(this@MainActivity).apply { setBackgroundColor(pal.grid) },
+                LinearLayout.LayoutParams(-1, px(1)).apply { topMargin = px(10) })
+            addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+            footer?.let { addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6) }) }
+        }
+        dlg.setContentView(box, ViewGroup.LayoutParams(-1, -1))
+        dlg.window?.setBackgroundDrawable(ColorDrawable(pal.page))
+        dlg.window?.attributes = (dlg.window?.attributes ?: WindowManager.LayoutParams()).apply {
+            width = ViewGroup.LayoutParams.MATCH_PARENT
+            height = ViewGroup.LayoutParams.MATCH_PARENT
+            gravity = Gravity.TOP or Gravity.FILL_HORIZONTAL
+            if (Build.VERSION.SDK_INT >= 30) {
+                flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 30) dlg.window?.setDecorFitsSystemWindows(false)
+        dlg.show()
+        dlg.window?.setLayout(-1, -1)
+        styleBars(dlg.window)
+        dlg.window?.decorView?.setOnApplyWindowInsetsListener { _, ins ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = ins.getInsets(WindowInsets.Type.systemBars())
+                box.setPadding(px(16), b.top + px(2), px(16), px(10) + b.bottom)
+            }
+            ins
+        }
+        return dlg
+    }
+
+    private fun copyToClipboard(t: String, tip: String) {
+        runCatching {
+            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                .setPrimaryClip(ClipData.newPlainText("fcm-monitor", t))
+        }
+        android.widget.Toast.makeText(this, tip, android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    /** dumpsys 给的是 {100 Cell(0)} 这种原始串，换成看得懂的说法 */
+    private fun prettyNetwork(raw: String): String {
+        val t = raw.removePrefix("GcmNetwork").trim()
+        if (t.isEmpty()) return "未知"
+        val low = t.lowercase()
+        return when {
+            low.contains("wifi") -> "Wi-Fi"
+            low.contains("cell") || low.contains("mobile") -> "蜂窝网络"
+            else -> t.replace("{", "").replace("}", "").trim().ifEmpty { "未知" }
+        }
+    }
+
     private fun showDetails() {
         showNav()
         val s = last ?: return
@@ -704,45 +824,258 @@ class MainActivity : Activity() {
         val g = s.optJSONObject("gcm") ?: JSONObject()
         val sam = s.optJSONObject("samsung") ?: JSONObject()
         val st = s.optJSONObject("status")
-        val body = buildString {
-            append("【连接】\n")
-            if (g.optBoolean("connected")) {
-                append("${g.optString("host")}:${g.optInt("port")}\nIP ${g.optString("ip")} · ${if (g.optBoolean("vpn")) "经代理" else "直连"}\n")
-                append("网络 ${g.optString("network").removePrefix("GcmNetwork")}\n")
-                if (g.optLong("connected_at") > 0) append("本次连接 ${dur(now - g.optLong("connected_at"))}\n")
-            } else append("未连接 ${g.optString("error")}\n")
-            if (g.optLong("last_server_rx") > 0) append("最近收到服务器数据 ${dur(now - g.optLong("last_server_rx"))}前\n")
-            if (g.optString("last_close").isNotEmpty()) append("上次断开 ${g.optString("last_close")}\n")
-            append("\n【三星拦截】\n")
-            if (!sam.optBoolean("present")) append("本机没有该模块\n") else {
-                append(if (sam.optBoolean("limit")) "三星判定：谷歌不可用，处于限制状态\n" else "三星判定：谷歌可用，未限制\n")
-                append("三星记录的充电状态：${if (sam.optBoolean("charging")) "充电中" else "未充电"}（以三星收到的广播为准，可能与实际不同）\n")
-                append("GMS 联网：${if (sam.optBoolean("gms_can_connect")) "正常" else "被拦截"}\n")
-                append("端口放行规则 ${s.optInt("fw_rules")}/6\n")
-            }
-            append("\n【守护进程】\n")
-            append(if (s.optBoolean("daemon_running")) "运行中 · 进程 ${s.optInt("daemon_pid")}\n" else "未运行\n")
-            if (s.optBoolean("disabled")) append("检查已暂停（存在 disable 文件）\n")
-            if (st != null) {
-                append("版本 ${st.optString("version")} · 已检查 ${st.optInt("checks")} 轮\n")
-                append("主动心跳 ${st.optInt("heartbeats")} · 假在线 ${st.optInt("zombies")}\n")
-                append("重连 ${st.optInt("reconnects")}（失败 ${st.optInt("reconnect_fail")}）· 补规则 ${st.optInt("firewall_fixes")}\n")
-                append("累计放开三星拦截 ${st.optInt("samsung_unblocks")} 次\n")
-                append("上次检查：${st.optString("last_check")}\n")
-                append("熄屏唤醒定时器：${if (st.optBoolean("wakeable_timer")) "可用" else "不可用"}\n")
+        val h = s.optJSONObject("history") ?: JSONObject()
+        val sum = summarize(s, "")
+
+        // 统计口径与首页数字卡保持一致
+        val pushes = mutableListOf<PushPt>()
+        h.optJSONArray("pushes")?.let { a ->
+            for (i in 0 until a.length()) {
+                val p = a.getJSONArray(i)
+                pushes += PushPt(p.getLong(0), p.getString(1), p.getDouble(2), p.getBoolean(3))
             }
         }
-        AlertDialog.Builder(this).setTitle("详情").setView(dialogText(body.trim()))
-            .setPositiveButton("关闭", null).styledShow()
+        val today = startOfToday()
+        fun count(arr: org.json.JSONArray?, since: Long) =
+            if (arr == null) 0 else (0 until arr.length()).count { arr.getLong(it) >= since }
+
+        val ds = pushes.map { it.delay }.sorted()
+        val since = connectedSince(s)
+
+        val conn = mutableListOf<KV>()
+        if (g.optBoolean("connected")) {
+            conn += KV("服务器", "${g.optString("host")}:${g.optInt("port")}")
+            conn += KV("IP", g.optString("ip"))
+            conn += KV("连接方式", if (g.optBoolean("vpn")) "经代理" else "直连")
+            conn += KV("网络", prettyNetwork(g.optString("network")))
+            if (since > 0) conn += KV("本次连接", dur(now - since), 1)
+        } else {
+            val e = g.optString("error")
+            conn += KV("状态", if (e.isEmpty()) "未连接" else "未连接：$e", 3)
+        }
+        if (g.optLong("last_server_rx") > 0) {
+            conn += KV("最近服务器数据", dur(now - g.optLong("last_server_rx")) + "前")
+        }
+        if (g.optString("last_close").isNotEmpty()) conn += KV("上次断开", g.optString("last_close"))
+
+        val sec = mutableListOf<KV>()
+        if (!sam.optBoolean("present")) {
+            sec += KV("模块", "本机没有该三星模块")
+        } else {
+            val limit = sam.optBoolean("limit")
+            sec += KV("三星判定", if (limit) "谷歌不可用，限制中" else "谷歌可用，未限制", if (limit) 2 else 1)
+            sec += KV("三星充电状态", if (sam.optBoolean("charging")) "充电中" else "未充电")
+            val ok = sam.optBoolean("gms_can_connect")
+            sec += KV("GMS 联网", if (ok) "正常" else "被拦截", if (ok) 1 else 3)
+            val fw = s.optInt("fw_rules")
+            when {
+                fw < 0 -> sec += KV("端口放行", "不适用（Shizuku shell 模式）")
+                fw >= 6 -> sec += KV("端口放行", "$fw/6", 1)
+                else -> sec += KV("端口放行", "$fw/6", 2)
+            }
+        }
+
+        val push = mutableListOf<KV>()
+        push += KV("今日推送", "${pushes.count { it.t >= today }} 条")
+        push += KV("今日断线", "${count(h.optJSONArray("closes"), today)} 次",
+            if (count(h.optJSONArray("closes"), today) > 0) 2 else 0)
+        push += KV("今日放开拦截", "${count(h.optJSONArray("unblocks"), today)} 次")
+        if (ds.isNotEmpty()) {
+            push += KV("近 24 小时", "${pushes.size} 条")
+            push += KV("中位延迟", "${ds[ds.size / 2].toInt()} 秒")
+            push += KV("最长延迟", dur(ds.last().toLong()))
+            push += KV("超时", "${pushes.count { it.delay > 60 || it.dropped }} 条（超过 60 秒或被丢弃）",
+                if (pushes.any { it.delay > 60 || it.dropped }) 2 else 0)
+        }
+
+        val dae = mutableListOf<KV>()
+        val run = s.optBoolean("daemon_running")
+        dae += KV("状态", if (run) "运行中 · pid ${s.optInt("daemon_pid")}" else "未运行", if (run) 1 else 3)
+        if (s.optBoolean("disabled")) dae += KV("检查", "已暂停（存在 disable 文件）", 2)
+        if (st != null) {
+            val region = st.optString("region")
+            dae += KV("版本", st.optString("version") +
+                (if (region.isEmpty()) "" else " · $region" + if (region == "HK") "（港版）" else ""))
+            val ivl = st.optInt("interval_s", 0)
+            if (ivl > 0) dae += KV("检测周期", "每 ${ivl / 60} 分钟一次")
+            dae += KV("已检查", "${st.optInt("checks")} 轮")
+            dae += KV("主动心跳", "${st.optInt("heartbeats")} 次")
+            dae += KV("假在线", "${st.optInt("zombies")} 次", if (st.optInt("zombies") > 0) 2 else 0)
+            val fail = st.optInt("reconnect_fail")
+            dae += KV("强制重连", "${st.optInt("reconnects")} 次" + if (fail > 0) "（失败 $fail）" else "",
+                if (fail > 0) 2 else 0)
+            dae += KV("补防火墙规则", "${st.optInt("firewall_fixes")} 条")
+            dae += KV("累计放开三星拦截", "${st.optInt("samsung_unblocks")} 次")
+            val lastCheck = st.optString("last_check")
+            dae += KV("上次检查", prettyCheck(lastCheck), if (lastCheck.startsWith("error")) 3 else 0)
+            val wake = st.optBoolean("wakeable_timer")
+            dae += KV("熄屏唤醒", if (wake) "可用" else "不可用", if (wake) 0 else 2)
+        }
+
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, px(12), 0, px(12))
+        }
+        body.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = px(16).toFloat()
+                setColor(pal.surface)
+                setStroke(px(1), pal.grid)
+            }
+            setPadding(px(16), px(14), px(16), px(14))
+            addView(View(this@MainActivity).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(pal.level(sum.level))
+                }
+            }, LinearLayout.LayoutParams(px(10), px(10)).apply { marginEnd = px(10) })
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text(17f, pal.textPrimary, true).apply { text = sum.title })
+                addView(text(13f, pal.textSecondary).apply { text = sum.detail })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(-1, -2))
+        detailGroup(body, "连接", conn, first = true)
+        detailGroup(body, "三星拦截", sec)
+        detailGroup(body, "推送", push)
+        detailGroup(body, "守护进程", dae)
+
+        val plain = buildString {
+            append(sum.title).append(' ').append(sum.detail).append("\n")
+            fun dump(title: String, rows: List<KV>) {
+                if (rows.isEmpty()) return
+                append("\n[").append(title).append("]\n")
+                rows.forEach { append(it.k).append("：").append(it.v).append("\n") }
+            }
+            dump("连接", conn); dump("三星拦截", sec); dump("推送", push); dump("守护进程", dae)
+            append("\n更新于 ").append(currentTimeText())
+        }
+        val foot = text(12f, pal.textSecondary).apply {
+            text = "更新于 ${currentTimeText()} · 右上「复制」可导出这段文字"
+            setPadding(0, px(8), 0, px(2))
+        }
+        val scroll = ScrollView(this).apply { addView(body) }
+        openSheet("详情", listOf("复制" to { copyToClipboard(plain, "详情已复制") }), scroll, foot)
     }
 
-    private fun showLog() {
+    /** 守护进程写的 last_check 是英文状态码，翻成中文顺带统一单位 */
+    private fun prettyCheck(raw: String): String {
+        val t = raw.trim()
+        if (t.isEmpty()) return "—"
+        val body = when {
+            t.startsWith("alive: ") -> "存活 · " + t.removePrefix("alive: ")
+            t.startsWith("skip: ") -> "跳过 · " + t.removePrefix("skip: ")
+            t.startsWith("error: ") -> "错误 · " + t.removePrefix("error: ")
+            t.startsWith("reconnected(") -> "重连成功 · " + t.removePrefix("reconnected(").removeSuffix(")")
+            t == "disabled" -> "已暂停"
+            else -> t
+        }
+        return body.replace(Regex("(\\d+)s\\b"), "$1 秒")
+            .replace("秒 前", "秒前").replace(Regex("\\s+"), " ")
+    }
+
+    private fun currentTimeText(): String {
+        val c = Calendar.getInstance()
+        return String.format(
+            "%02d:%02d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), c.get(Calendar.SECOND)
+        )
+    }
+
+    /** 守护进程的事件串里夹着 dumpsys / 代码里的英文枚举，顺手换成中文 */
+    private fun prettyLogMsg(m: String): String = m
+        .replace(Regex("网络\\s*GcmNetwork\\{[^}]*\\}"), "网络不可用")
+        .replace("not-connected", "未连上")
+        .replace("hosts-switched", "已换服务器地址")
+        .replace("zombie", "假在线")
+        .replace("个 socket", "个连接")
+        .replace("Socket", "连接")
+
+    private fun logTone(msg: String): Int = when {
+        msg.contains("ERROR") -> 3
+        msg.contains("假在线") || msg.contains("未连接") || msg.contains("失败") -> 2
+        msg.contains("启动") || msg.contains("重连成功") || msg.contains("补上") -> 1
+        else -> 0
+    }
+
+    private fun showLog(onlyBad: Boolean = false) {
         showNav()
         scope.launch {
-            val t = withContext(Dispatchers.IO) { Keeper.log() }
-            AlertDialog.Builder(this@MainActivity).setTitle("事件日志")
-                .setView(dialogText(t.lines().reversed().joinToString("\n").ifEmpty { "日志为空" }))
-                .setPositiveButton("关闭", null).styledShow()
+            val raw = withContext(Dispatchers.IO) { Keeper.log() }
+            val lines = raw.lines().filter { it.isNotBlank() }
+            val recent = lines.asReversed().take(300)
+            val shown = if (onlyBad) recent.filter { logTone(it.substring(minOf(20, it.length))) >= 2 } else recent
+            val body = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, px(10), 0, px(12))
+            }
+            if (shown.isEmpty()) {
+                body.addView(text(14f, pal.textSecondary).apply {
+                    text = if (onlyBad) "最近 ${recent.size} 行里没有异常事件" else "日志为空，守护进程还没写过事件"
+                    setPadding(px(6), px(24), 0, 0)
+                })
+            } else {
+                val list = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = px(16).toFloat()
+                        setColor(pal.surface)
+                        setStroke(px(1), pal.grid)
+                    }
+                    clipToOutline = true
+                }
+                var lastDate = ""
+                shown.forEachIndexed { idx, line ->
+                    val date = if (line.length >= 10) line.substring(0, 10) else ""
+                    val time = if (line.length >= 19) line.substring(11, 19) else ""
+                    val msg = if (line.length >= 20) line.substring(20) else line
+                    if (date.isNotEmpty() && date != lastDate) {
+                        lastDate = date
+                        list.addView(text(11f, pal.textSecondary, true).apply {
+                            text = date
+                            setPadding(px(16), px(10), px(16), px(2))
+                        })
+                    } else if (idx > 0) {
+                        list.addView(View(this@MainActivity).apply { setBackgroundColor(pal.grid) },
+                            LinearLayout.LayoutParams(-1, px(1)).apply { leftMargin = px(16) })
+                    }
+                    val tone = logTone(msg)
+                    list.addView(LinearLayout(this@MainActivity).apply {
+                        gravity = Gravity.TOP
+                        setPadding(px(16), px(9), px(16), px(9))
+                        addView(text(11f, pal.textSecondary).apply {
+                            text = time
+                            typeface = Typeface.MONOSPACE
+                        }, LinearLayout.LayoutParams(px(58), -2))
+                        addView(text(13f, toneColor(tone)).apply {
+                            text = prettyLogMsg(msg)
+                            setLineSpacing(px(3).toFloat(), 1f)
+                        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(8) })
+                    })
+                }
+                body.addView(list, LinearLayout.LayoutParams(-1, -2))
+            }
+            val foot = text(12f, pal.textSecondary).apply {
+                text = when {
+                    onlyBad -> "只看异常 · 命中 ${shown.size} 行（最近 ${recent.size} 行里）"
+                    lines.size > shown.size -> "共 ${lines.size} 行 · 显示最新 ${shown.size} 行"
+                    else -> "共 ${lines.size} 行"
+                }
+                setPadding(0, px(8), 0, px(2))
+            }
+            lateinit var dlg: Dialog
+            val toggleLabel = if (onlyBad) "显示全部" else "只看异常"
+            val toggle: () -> Unit = { dlg.dismiss(); showLog(!onlyBad) }
+            val refresh: () -> Unit = { dlg.dismiss(); showLog(onlyBad) }
+            dlg = openSheet(
+                "事件日志",
+                listOf(
+                    toggleLabel to toggle,
+                    "复制" to { copyToClipboard(shown.joinToString("\n"), "日志已复制") },
+                    "刷新" to refresh
+                ),
+                ScrollView(this@MainActivity).apply { addView(body) },
+                foot
+            )
         }
     }
 
