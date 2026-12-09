@@ -3,18 +3,23 @@ package com.gao.fcmmonitor
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.Window
+import android.view.WindowManager
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -65,11 +70,21 @@ class MainActivity : Activity() {
     private lateinit var recent: LinearLayout
     private lateinit var recentHeader: TextView
 
-    // 推送列表：全部推送按 20 条一组折叠，展开状态在同一次运行内保留
+    // 推送列表：按 20 条一组折叠，每页 5 组（100 条），同一时间只展开一组
     private var recentData: List<PushPt> = emptyList()
-    private val expandedGroups = HashSet<Int>()
-    private var recentInited = false
+    private var expandedGroup = -1
+    private var recentPage = 0
     private var recentSig: Pair<Int, Long>? = null
+
+    // 悬浮导航：下滑时收起，上滑时出现
+    private lateinit var navBar: LinearLayout
+    private var navHidden = false
+    private var lastScrollY = 0
+
+    // 详细模式用的最近一次数据
+    private var lastPushes: List<PushPt> = emptyList()
+    private var lastFrom = 0L
+    private var lastTo = 0L
 
     private val nameCache = HashMap<String, Pair<String, Drawable?>>()
 
@@ -132,24 +147,36 @@ class MainActivity : Activity() {
      * 状态栏 / 导航栏跟随页面底色：浅色底用深色图标，深色底用浅色图标。
      * 平台主题 DeviceDefault.DayNight 在三星上不会自动切换图标颜色，浅色底会出现白字看不清。
      */
-    private fun applySystemBars() {
-        window.statusBarColor = pal.page
-        window.navigationBarColor = pal.page
+    private fun applySystemBars() = styleBars(window)
+
+    /** 弹窗也要跟着改，否则深色下弹窗底部是一条黑边、图标也看不清 */
+    private fun styleBars(w: Window?) {
+        if (w == null) return
+        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        w.statusBarColor = pal.page
+        w.navigationBarColor = pal.page
         if (Build.VERSION.SDK_INT >= 29) {
-            window.isStatusBarContrastEnforced = false
-            window.isNavigationBarContrastEnforced = false
+            w.isStatusBarContrastEnforced = false
+            w.isNavigationBarContrastEnforced = false
         }
         val darkBackground = Color.luminance(pal.page) < 0.5f
         if (Build.VERSION.SDK_INT >= 30) {
-            val c = window.insetsController ?: return
+            val c = w.insetsController ?: return
             val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             c.setSystemBarsAppearance(if (darkBackground) 0 else mask, mask)
         } else {
             @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = if (darkBackground) 0 else
+            w.decorView.systemUiVisibility = if (darkBackground) 0 else
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
+    }
+
+    private fun AlertDialog.Builder.styledShow(): AlertDialog {
+        val d = create()
+        d.show()
+        styleBars(d.window)
+        return d
     }
 
     /** 外观默认跟随系统；只有在 App 内强制指定时才改写 uiMode，弹窗、对话框也会一起变。 */
@@ -232,6 +259,12 @@ class MainActivity : Activity() {
             setPadding(0, px(8), 0, 0)
             addView(legendItem(pal.series, "推送"))
             addView(legendItem(pal.critical, "超过 60 秒或被丢弃"))
+            addView(text(13f, pal.series, true).apply {
+                text = "详细 ›"
+                gravity = Gravity.END
+                setPadding(px(8), px(4), 0, px(4))
+                setOnClickListener { showChartDetail() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
         })
         delayChart.onPick = { s -> delayPick.text = s ?: "点按或左右拖动查看每条推送" }
 
@@ -266,6 +299,11 @@ class MainActivity : Activity() {
             clipToPadding = false
             setPadding(0, 0, 0, px(94))
             addView(root)
+            setOnScrollChangeListener { _, _, y, _, _ ->
+                val dy = y - lastScrollY
+                lastScrollY = y
+                if (dy > 6 && y > 160) hideNav() else if (dy < -6) showNav()
+            }
         }
         val shell = FrameLayout(this).apply { setBackgroundColor(pal.page) }
         shell.addView(scroll, FrameLayout.LayoutParams(-1, -1))
@@ -277,6 +315,7 @@ class MainActivity : Activity() {
             elevation = px(12).toFloat()
             setPadding(px(6), px(6), px(6), px(6))
         }
+        navBar = nav
         for ((label, fn) in listOf<Pair<String, () -> Unit>>(
             "详情" to ::showDetails, "日志" to ::showLog, "设置" to ::showSettings, "关于" to ::showAbout
         )) nav.addView(text(14f, pal.textPrimary, true).apply {
@@ -373,6 +412,7 @@ class MainActivity : Activity() {
 
         val from = now - 24 * 3600
         delayChart.from = from; delayChart.to = now
+        lastPushes = pushes; lastFrom = from; lastTo = now
         delayChart.points = pushes
         val ds = pushes.map { it.delay }.sorted()
         delaySummary.text = if (ds.isEmpty()) "暂无数据" else
@@ -388,19 +428,16 @@ class MainActivity : Activity() {
         renderRecent(pushes)
     }
 
-    /** 最近推送：保留最近 1000 条，每 20 条一组折叠，点组头展开或收起。 */
+    /** 最近推送：最近 1000 条，每 20 条一组、每页 5 组，点组头展开（同时只展开一组）。 */
     private fun renderRecent(all: List<PushPt>) {
         val list = all.takeLast(PUSH_LIMIT).reversed()
-        if (!recentInited) {
-            expandedGroups.add(0)
-            recentInited = true
-        }
         recentHeader.text = if (list.isEmpty()) "暂无" else
-            "共 ${all.size} 条" + if (all.size > PUSH_LIMIT) "（显示最近 $PUSH_LIMIT）" else ""
+            "共 ${all.size} 条 · 每页 ${PAGE_GROUPS * GROUP_SIZE}"
         val sig = list.size to (list.firstOrNull()?.t ?: 0L)
         if (sig == recentSig && recent.childCount > 0) return
         recentSig = sig
         recentData = list
+        expandedGroup = -1
         rebuildRecent()
     }
 
@@ -411,15 +448,21 @@ class MainActivity : Activity() {
             return
         }
         val groups = recentData.chunked(GROUP_SIZE)
-        groups.forEachIndexed { gi, g ->
-            val open = expandedGroups.contains(gi)
+        val pages = maxOf(1, (groups.size + PAGE_GROUPS - 1) / PAGE_GROUPS)
+        recentPage = recentPage.coerceIn(0, pages - 1)
+        val start = recentPage * PAGE_GROUPS
+        val end = minOf(start + PAGE_GROUPS, groups.size)
+
+        for (gi in start until end) {
+            val g = groups[gi]
+            val open = gi == expandedGroup
             recent.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, px(10), 0, px(10))
                 isClickable = true
                 setOnClickListener {
-                    if (!expandedGroups.add(gi)) expandedGroups.remove(gi)
+                    expandedGroup = if (open) -1 else gi
                     rebuildRecent()
                 }
                 addView(text(14f, pal.textPrimary, true).apply {
@@ -432,9 +475,105 @@ class MainActivity : Activity() {
                 addView(text(13f, pal.series, true).apply { text = if (open) "收起 ▴" else "展开 ▾" })
             })
             if (open) for (p in g) recent.addView(pushRow(p))
-            if (gi < groups.size - 1) recent.addView(View(this).apply { setBackgroundColor(pal.grid) },
+            if (gi < end - 1) recent.addView(View(this).apply { setBackgroundColor(pal.grid) },
                 LinearLayout.LayoutParams(-1, px(1)))
         }
+
+        if (pages > 1) recent.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, px(12), 0, px(2))
+            addView(text(14f, if (recentPage == 0) pal.textSecondary else pal.series, true).apply {
+                text = "‹ 上一页"
+                setPadding(0, px(6), px(8), px(6))
+                setOnClickListener {
+                    if (recentPage > 0) { recentPage--; expandedGroup = -1; rebuildRecent() }
+                }
+            })
+            addView(text(12f, pal.textSecondary).apply {
+                text = "第 ${recentPage + 1}/${pages} 页 · 共 ${recentData.size} 条"
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(text(14f, if (recentPage >= pages - 1) pal.textSecondary else pal.series, true).apply {
+                text = "下一页 ›"
+                setPadding(px(8), px(6), 0, px(6))
+                setOnClickListener {
+                    if (recentPage < pages - 1) { recentPage++; expandedGroup = -1; rebuildRecent() }
+                }
+            })
+        })
+    }
+
+    /** 图表详细模式：整屏放大散点图，仍然可以拖动查看单条。 */
+    private fun showChartDetail() {
+        if (lastPushes.isEmpty()) return
+        val dlg = Dialog(this)
+        val tipDefault = "点按或左右拖动查看每条推送"
+        val tip = text(12f, pal.textSecondary).apply { text = tipDefault }
+        val big = DelayChart(this, pal) { appInfo(it).first }.apply {
+            chartHeightDp = resources.displayMetrics.heightPixels / dp * 0.55f
+            from = lastFrom; to = lastTo
+            points = lastPushes
+            onPick = { s -> tip.text = s ?: tipDefault }
+        }
+        val ds = lastPushes.map { it.delay }.sorted()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(pal.page)
+            setPadding(px(16), px(16), px(16), px(12))
+            addView(LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(text(17f, pal.textPrimary, true).apply { text = "推送延迟 · 详细" },
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                addView(text(14f, pal.series, true).apply {
+                    text = "关闭"
+                    setPadding(px(12), px(6), 0, px(6))
+                    setOnClickListener { dlg.dismiss() }
+                })
+            })
+            addView(tip)
+            addView(big)
+            addView(LinearLayout(this@MainActivity).apply {
+                setPadding(0, px(8), 0, 0)
+                addView(legendItem(pal.series, "推送"))
+                addView(legendItem(pal.critical, "超过 60 秒或被丢弃"))
+            })
+            addView(text(13f, pal.textPrimary).apply {
+                text = "共 ${lastPushes.size} 条 · 中位 ${ds[ds.size / 2]}秒 · 最长 ${ds.last().toInt()}秒" +
+                    " · 超时 ${lastPushes.count { it.delay > 60 || it.dropped }}"
+                setPadding(0, px(10), 0, 0)
+            })
+            addView(text(12f, pal.textSecondary).apply {
+                text = "点数多时按屏宽抽样绘制（每列保留最慢的一条），拖动仍能定位到每一条推送"
+                setPadding(0, px(6), 0, 0)
+            })
+        }
+        dlg.setContentView(box)
+        dlg.window?.setBackgroundDrawable(ColorDrawable(pal.page))
+        if (Build.VERSION.SDK_INT >= 30) dlg.window?.setDecorFitsSystemWindows(false)
+        dlg.show()
+        dlg.window?.setLayout(-1, -1)
+        styleBars(dlg.window)
+        // 让页面底色铺到底（不铺的话手势条区域会是一条黑边）
+        dlg.window?.decorView?.setOnApplyWindowInsetsListener { _, ins ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = ins.getInsets(WindowInsets.Type.systemBars())
+                box.setPadding(px(16), px(16) + b.top, px(16), px(12) + b.bottom)
+            }
+            ins
+        }
+    }
+
+    private fun hideNav() {
+        if (navHidden || !::navBar.isInitialized) return
+        navHidden = true
+        navBar.animate().translationY((navBar.height + px(28)).toFloat())
+            .alpha(0f).setDuration(180).start()
+    }
+
+    private fun showNav() {
+        if (!navHidden || !::navBar.isInitialized) return
+        navHidden = false
+        navBar.animate().translationY(0f).alpha(1f).setDuration(180).start()
     }
 
     private fun pushRow(p: PushPt): View {
@@ -471,6 +610,7 @@ class MainActivity : Activity() {
     }
 
     private fun showDetails() {
+        showNav()
         val s = last ?: return
         val now = s.optLong("time")
         val g = s.optJSONObject("gcm") ?: JSONObject()
@@ -505,19 +645,21 @@ class MainActivity : Activity() {
             }
         }
         AlertDialog.Builder(this).setTitle("详情").setView(dialogText(body.trim()))
-            .setPositiveButton("关闭", null).show()
+            .setPositiveButton("关闭", null).styledShow()
     }
 
     private fun showLog() {
+        showNav()
         scope.launch {
             val t = withContext(Dispatchers.IO) { Keeper.log() }
             AlertDialog.Builder(this@MainActivity).setTitle("事件日志")
                 .setView(dialogText(t.lines().reversed().joinToString("\n").ifEmpty { "日志为空" }))
-                .setPositiveButton("关闭", null).show()
+                .setPositiveButton("关闭", null).styledShow()
         }
     }
 
     private fun showSettings() {
+        showNav()
         val modes = listOf(
             MonitorService.THEME_SYSTEM to "跟随系统",
             MonitorService.THEME_LIGHT to "浅色",
@@ -560,10 +702,11 @@ class MainActivity : Activity() {
                 if (old != chosen) recreate()
             }
             .setNegativeButton("取消", null)
-            .show()
+            .styledShow()
     }
 
     private fun showAbout() {
+        showNav()
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -592,7 +735,7 @@ class MainActivity : Activity() {
             })
         }
         AlertDialog.Builder(this).setTitle("关于").setView(ScrollView(this).apply { addView(box) })
-            .setPositiveButton("关闭", null).show()
+            .setPositiveButton("关闭", null).styledShow()
     }
 
     private fun runAction(label: String, block: () -> Keeper.Result) {
@@ -600,7 +743,7 @@ class MainActivity : Activity() {
         scope.launch {
             val r = withContext(Dispatchers.IO) { block() }
             if (r.code != 0) AlertDialog.Builder(this@MainActivity).setTitle("$label 失败")
-                .setMessage(r.out.ifEmpty { "退出码 ${r.code}" }).setPositiveButton("好", null).show()
+                .setMessage(r.out.ifEmpty { "退出码 ${r.code}" }).setPositiveButton("好", null).styledShow()
             delay(1500)
             val (s, err) = withContext(Dispatchers.IO) { Keeper.snapshot() }
             render(s, err)
@@ -622,6 +765,7 @@ class MainActivity : Activity() {
     companion object {
         private const val PUSH_LIMIT = 1000
         private const val GROUP_SIZE = 20
+        private const val PAGE_GROUPS = 5
 
         private const val ABOUT = "让国行三星手机在不开代理的情况下也能及时收到 Google 推送（FCM）。\n\n" +
             "三星国行系统在「没充电且访问不了 Google」时会切断 Google Play 服务的联网，" +

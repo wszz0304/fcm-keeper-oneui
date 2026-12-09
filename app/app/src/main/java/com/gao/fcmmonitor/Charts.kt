@@ -122,8 +122,35 @@ class DelayChart(ctx: Context, pal: Palette, private val nameOf: (String) -> Str
     }
 
     override fun onMeasure(w: Int, h: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(w), (150 * dp).toInt())
+        setMeasuredDimension(MeasureSpec.getSize(w), (chartHeightDp * dp).toInt())
     }
+
+    /** 详细模式把图放大时用；默认 150dp */
+    var chartHeightDp = 150f
+
+    /** 采样后实际画出的点数，供界面说明用 */
+    var drawnCount = 0
+        private set
+
+    /**
+     * 点数超过屏宽能分清的列数时按列抽样：每列只保留最差的一条（丢弃优先，其次延迟最大）。
+     * 拖动定位仍然用原始 points，所以抽样只影响观感、不影响查看单条。
+     */
+    private fun drawPoints(): List<PushPt> {
+        val span = width - padL - padR
+        if (span <= 0) return points
+        val cols = max(40, (span / (2 * dp)).toInt())
+        if (points.size <= cols) return points
+        val best = HashMap<Int, PushPt>(cols)
+        for (p in points) {
+            val k = (((x(p.t) - padL) / span) * cols).toInt().coerceIn(0, cols - 1)
+            val cur = best[k]
+            if (cur == null || rank(p) > rank(cur)) best[k] = p
+        }
+        return best.values.sortedBy { it.t }
+    }
+
+    private fun rank(p: PushPt) = if (p.dropped) Double.MAX_VALUE else p.delay
 
     override fun onDraw(c: Canvas) {
         val base = top * dp + plotH()
@@ -141,8 +168,10 @@ class DelayChart(ctx: Context, pal: Palette, private val nameOf: (String) -> Str
         drawTimeAxis(c, base)
 
         val r = 4 * dp
+        val pts = drawPoints()
+        drawnCount = pts.size
         // 先画正常点，再画超时点，保证红点不被盖住；点外围留 2dp 表面色描边防止重叠糊成一片
-        for (pass in 0..1) for (p in points) {
+        for (pass in 0..1) for (p in pts) {
             val late = p.delay > 60 || p.dropped
             if ((pass == 1) != late) continue
             dot.color = if (late) pal.critical else pal.series
