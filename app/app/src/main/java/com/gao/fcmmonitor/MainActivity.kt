@@ -171,19 +171,21 @@ class MainActivity : Activity() {
     private fun toast(msg: String) =
         android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
 
-    private fun linkChip(label: String, color: Int = 0, size: Float = 13f) = text(size, if (color == 0) pal.series else color, true).apply {
-        Motion.press(this)
-        val c = if (color == 0) pal.series else color
-        text = label
-        gravity = Gravity.CENTER
-        isSingleLine = true
-        setPadding(px(11), px(5), px(11), px(5))
-        background = GradientDrawable().apply {
-            cornerRadius = px(15).toFloat()
-            setColor((c and 0x00FFFFFF) or (0x22 shl 24))
-            setStroke(px(1), (c and 0x00FFFFFF) or (0x55 shl 24))
+    private fun linkChip(label: String, color: Int = 0, size: Float = 13f) =
+        text(size, 0, true).apply {
+            Motion.press(this)
+            val c = if (color == 0) pal.mutedBlue else color
+            text = label
+            setTextColor(pal.chipFg(c))
+            gravity = Gravity.CENTER
+            isSingleLine = true
+            setPadding(px(11), px(5), px(11), px(5))
+            background = GradientDrawable().apply {
+                cornerRadius = px(15).toFloat()
+                setColor(pal.chipBg(c))
+                setStroke(px(1), pal.chipBorder(c))
+            }
         }
-    }
 
     private fun legendItem(color: Int, label: String) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -608,10 +610,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             addView(text(17f, pal.textPrimary, true).apply { text = "推送延迟 · 详情" },
                 LinearLayout.LayoutParams(0, -2, 1f))
-            addView(linkChip("重置").apply {
+            addView(linkChip("重置", pal.mutedTeal).apply {
                 setOnClickListener { big.resetZoom(); tip.text = tipDefault }
             }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) })
-            addView(linkChip("关闭").apply {
+            addView(linkChip("关闭", pal.mutedSlate).apply {
                 setOnClickListener { dlg.dismiss() }
             })
         }
@@ -790,6 +792,15 @@ class MainActivity : Activity() {
     }
 
     /** 整屏面板：页头（标题 + 动作）+ 内容 + 可选页脚，和图表详情页同一套观感 */
+    /** 子级页同一行的动作按钮：按位置换低饱和色，顺序固定，方便用户认位置。 */
+    private fun rowTone(i: Int): Int = when (i % 5) {
+        0 -> pal.mutedBlue
+        1 -> pal.mutedTeal
+        2 -> pal.mutedOlive
+        3 -> pal.mutedClay
+        else -> pal.mutedPlum
+    }
+
     private fun openSheet(
         title: String,
         actions: List<Pair<String, () -> Unit>>,
@@ -801,11 +812,11 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             addView(text(17f, pal.textPrimary, true).apply { text = title },
                 LinearLayout.LayoutParams(0, -2, 1f))
-            actions.forEach { (label, fn) ->
-                addView(linkChip(label).apply { setOnClickListener { fn() } },
+            actions.forEachIndexed { i, (label, fn) ->
+                addView(linkChip(label, rowTone(i)).apply { setOnClickListener { fn() } },
                     LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) })
             }
-            addView(linkChip("关闭").apply { setOnClickListener { dlg.dismiss() } })
+            addView(linkChip("关闭", pal.mutedSlate).apply { setOnClickListener { dlg.dismiss() } })
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
