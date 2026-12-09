@@ -403,6 +403,15 @@ object Widget {
             rv.setTextColor(R.id.widget_n2, primary)
             rv.setTextColor(R.id.widget_n3, primary)
             rv.setTextColor(R.id.widget_refresh, secondary)
+            // 简洁版把三列数字放大到和 2×2 简洁版同档（32sp / 12sp），详细版维持 21/11
+            val numSp = if (dense) 21f else 32f
+            val capSp = if (dense) 11f else 12f
+            intArrayOf(R.id.widget_n1, R.id.widget_n2, R.id.widget_n3).forEach {
+                rv.setTextViewTextSize(it, android.util.TypedValue.COMPLEX_UNIT_SP, numSp)
+            }
+            intArrayOf(R.id.widget_n1cap, R.id.widget_n2cap, R.id.widget_n3cap).forEach {
+                rv.setTextViewTextSize(it, android.util.TypedValue.COMPLEX_UNIT_SP, capSp)
+            }
             rv.setTextViewText(
                 R.id.widget_foot,
                 (if (failed) "读取失败 · $hm" else "$hm 更新") +
