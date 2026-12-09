@@ -107,10 +107,27 @@ fun DetailScreen(st: UiState, onCopy: (String) -> Unit, onBack: () -> Unit) {
         val ivl = s.optInt("interval_s", 0)
         if (ivl > 0) dae += Row2(
             "检测周期",
-            "每 ${ivl / 60} 分钟一次" + if (s.optBoolean("eco")) "（空闲低功耗，出问题立刻回到常规）" else ""
+            "每 ${ivl / 60} 分钟一次" +
+                if (s.optBoolean("adaptive")) buildString {
+                    append(if (s.optBoolean("rescue")) "（自适应：保活中，失活后高频巡检）"
+                    else if (s.optBoolean("light")) "（自适应：空闲只瞄连接）"
+                    else "（自适应：空闲也走完整巡检）")
+                    val risk = s.optJSONArray("risk_hours")
+                    if (risk != null && risk.length() > 0) {
+                        append("·易失活 ${(0 until risk.length()).joinToString("/") { risk.optInt(it).toString() }} 点")
+                    }
+                }
+                else if (s.optBoolean("eco")) "（空闲低功耗，出问题立刻回到常规）" else ""
         )
         dae += Row2("已检查", "${s.optInt("checks")} 轮")
         dae += Row2("主动心跳", "${s.optInt("heartbeats")} 次")
+        if (s.optBoolean("adaptive")) {
+            dae += Row2(
+                "自适应学习",
+                "已记录 ${s.optInt("adapt_events")} 次失活" +
+                    if (s.optBoolean("rescue")) " · 当前保活中" else ""
+            )
+        }
         dae += Row2("假在线", "${s.optInt("zombies")} 次", if (s.optInt("zombies") > 0) 2 else 0)
         val fail = s.optInt("reconnect_fail")
         dae += Row2("强制重连", "${s.optInt("reconnects")} 次" + if (fail > 0) "（失败 $fail）" else "", if (fail > 0) 2 else 0)

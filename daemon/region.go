@@ -31,6 +31,10 @@ func applyRegion(cfg *Config) string {
 	}
 	cfg.Interval = 5 * time.Minute
 	cfg.MaxInterval = 10 * time.Minute
+	// 自适应档：港版空闲心跳本来就长，空闲可以放得更宽；高风险时段仍用 5 分钟走完整巡检
+	cfg.Adaptive = 15 * time.Minute
+	cfg.AdaptiveStale = 45 * time.Minute
+	cfg.RiskInterval = 5 * time.Minute
 	cfg.FreshWindow = 3 * time.Minute
 	cfg.AckWait = 25 * time.Second
 	cfg.ReconnectWait = 30 * time.Second

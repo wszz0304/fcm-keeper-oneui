@@ -56,6 +56,9 @@ object Widget {
     const val TEXT_WHITE = "white"
     const val TEXT_BLACK = "black"
 
+    /** 内容密度：true＝详细版（巡检/心跳、最近推送、超时、上次断线都显示），false＝简洁版。 */
+    const val KEY_DENSE = "widget_dense"
+
     private const val TICK_MS = 5 * 60 * 1000L
     private const val KEY_SNAP = "widget_last_snap"
     private const val SAMSUNG_WALL_COLORS = "/data/system/users/0/wallpaper_colors_info/home_phone.xml"
@@ -297,6 +300,51 @@ object Widget {
         rv.setTextColor(R.id.widget_n1, primary)
 
         val hm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at))
+        val dense = prefs(ctx).getBoolean(KEY_DENSE, true)
+        if (!dense) {
+            rv.setViewVisibility(R.id.widget_info, android.view.View.GONE)
+            rv.setViewVisibility(R.id.widget_info2, android.view.View.GONE)
+            rv.setViewVisibility(R.id.widget_divider, android.view.View.GONE)
+        }
+        if (layout == R.layout.widget_small) {
+            // 详细版：数字靠左、内容在下方；简洁版：数字组居中（上下各留一段空白）
+            val v = android.view.View.VISIBLE
+            val g = android.view.View.GONE
+            rv.setViewVisibility(R.id.widget_gapA, if (dense) v else g)
+            rv.setViewVisibility(R.id.widget_gapB, v)
+            rv.setViewVisibility(R.id.widget_gapC, if (dense) g else v)
+            val grav = if (dense) android.view.Gravity.START else android.view.Gravity.CENTER_HORIZONTAL
+            rv.setInt(R.id.widget_numrow, "setGravity", grav)
+            rv.setInt(R.id.widget_n1, "setGravity", if (dense) android.view.Gravity.START else android.view.Gravity.CENTER)
+            rv.setInt(R.id.widget_mini, "setGravity", if (dense) android.view.Gravity.END else android.view.Gravity.CENTER)
+            // 简洁版把更新时间放到右下角，跟居中的数字区错开
+            rv.setInt(
+                R.id.widget_foot, "setGravity",
+                if (dense) android.view.Gravity.START else android.view.Gravity.END
+            )
+        }
+        val info = infoLine(st, layout == R.layout.widget_wide)
+        rv.setTextViewText(R.id.widget_info, info)
+        rv.setTextColor(R.id.widget_info, secondary)
+        val ago = st.closes.lastOrNull()?.let { agoText((at / 1000) - it) } ?: "—"
+        val hms = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val lastPush = st.pushes.lastOrNull()?.t?.let { hms.format(Date(it * 1000)) } ?: "—"
+        val info2 = buildString {
+            append("最近推送 ").append(lastPush)
+            append(" · 今日超时 ").append(
+                st.pushes.count { it.t >= st.today && (it.delay > 60 || it.dropped) }
+            ).append(" 条")
+            if (layout == R.layout.widget_wide) {
+                val ub = st.unblocks.lastOrNull()?.let { hms.format(Date(it * 1000)) }
+                append(" · 上次放开 ").append(ub ?: "—")
+            }
+        }
+        rv.setTextViewText(R.id.widget_info2, info2)
+        rv.setTextColor(R.id.widget_info2, secondary)
+        rv.setInt(
+            R.id.widget_divider, "setBackgroundColor",
+            if (look.lightText) 0x40FFFFFF else 0x22000000
+        )
         if (layout == R.layout.widget_wide) {
             rv.setTextViewText(R.id.widget_mode, st.mode.label)
             rv.setTextViewText(R.id.widget_n2, st.closeToday.toString())
@@ -305,19 +353,60 @@ object Widget {
             rv.setTextColor(R.id.widget_n2, primary)
             rv.setTextColor(R.id.widget_n3, primary)
             rv.setTextColor(R.id.widget_refresh, secondary)
-            rv.setTextViewText(R.id.widget_foot, (if (failed) "读取失败 · $hm" else "$hm 更新") + " · 点按查看")
+            rv.setTextViewText(
+                R.id.widget_foot,
+                (if (failed) "读取失败 · $hm" else "$hm 更新") +
+                    (if (dense) " · 上次断线 $ago" else "") + " · 点按查看"
+            )
             rv.setTextColor(R.id.widget_foot, secondary)
         } else {
             rv.setTextViewText(R.id.widget_mini, "断线 ${st.closeToday} · 放开 ${st.unblockToday}")
             rv.setTextColor(R.id.widget_mini, secondary)
             rv.setTextColor(R.id.widget_refresh, secondary)
-            rv.setTextViewText(R.id.widget_foot, if (failed) "读取失败 · $hm" else "$hm 更新")
+            rv.setTextViewText(
+                R.id.widget_foot,
+                (if (failed) "读取失败 · $hm" else "$hm 更新") +
+                    (if (dense) " · 上次断线 $ago" else "")
+            )
             rv.setTextColor(R.id.widget_foot, secondary)
         }
 
         rv.setOnClickPendingIntent(R.id.widget_root, openApp(ctx))
         rv.setOnClickPendingIntent(R.id.widget_refresh, refreshIntent(ctx))
         return rv
+    }
+
+    /** 小组件中间那行：巡检周期、心跳、轮数、应用数，自适应开着时再点一句当前档位。 */
+    private fun infoLine(st: UiState, full: Boolean): String {
+        val s = st.status ?: JSONObject()
+        val ivl = s.optInt("interval_s")
+        val ivlTxt = when {
+            ivl <= 0 -> "—"
+            ivl % 60 == 0 -> "${ivl / 60} 分"
+            else -> "$ivl 秒"
+        }
+        val sb = StringBuilder()
+        sb.append("巡检 ").append(ivlTxt)
+        if (full) {
+            sb.append("/轮 · 心跳 ").append(s.optInt("heartbeats")).append(" 次")
+            sb.append(" · 检查 ").append(s.optInt("checks")).append(" 轮")
+            val apps = s.optInt("apps_tracked")
+            if (apps > 0) sb.append(" · 应用 ").append(apps).append(" 个")
+        }
+        if (s.optBoolean("adaptive")) {
+            sb.append(if (s.optBoolean("rescue")) " · 保活中" else " · 自适应空闲")
+        } else if (!full) {
+            sb.append(" · 心跳 ").append(s.optInt("heartbeats")).append(" 次")
+        }
+        return sb.toString()
+    }
+
+    /** 「上次断线」用的是简洁说法：刚刚 / N 分钟前 / N 小时前 / N 天前。 */
+    private fun agoText(sec: Long): String = when {
+        sec < 60 -> "刚刚"
+        sec < 3600 -> "${sec / 60} 分钟前"
+        sec < 86400 -> "${sec / 3600} 小时前"
+        else -> "${sec / 86400} 天前"
     }
 
     private fun openApp(ctx: Context): PendingIntent = PendingIntent.getActivity(

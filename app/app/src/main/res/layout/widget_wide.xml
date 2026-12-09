@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 桌面小组件：4×2。只用 RemoteViews 支持的控件，配色在 Widget.kt 里按深浅色刷。 -->
+<!-- 桌面小组件：4×2。状态行 + 一句话状态 + 巡检信息 + 三列数字 + 更新时间；配色在 Widget.kt 里按深浅色刷。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -22,52 +22,36 @@
             android:orientation="horizontal">
 
             <TextView
-
-                android:shadowColor="#66000000"
-
-                android:shadowDx="0"
-
-                android:shadowDy="1"
-
-                android:shadowRadius="6"
                 android:id="@+id/widget_dot"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
+                android:shadowColor="#33000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="1.2"
                 android:text="●"
                 android:textColor="#0CA30C"
                 android:textSize="14sp" />
 
             <TextView
-
-                android:shadowColor="#66000000"
-
-                android:shadowDx="0"
-
-                android:shadowDy="1"
-
-                android:shadowRadius="6"
                 android:id="@+id/widget_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="7dp"
+                android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:ellipsize="end"
+                android:shadowColor="#33000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="1.2"
                 android:text="FCM 正常"
                 android:textColor="#0B0B0B"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
-
-                android:shadowColor="#66000000"
-
-                android:shadowDx="0"
-
-                android:shadowDy="1"
-
-                android:shadowRadius="6"
                 android:id="@+id/widget_mode"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
@@ -75,50 +59,82 @@
                 android:gravity="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
+                android:shadowColor="#33000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="1.2"
                 android:text="root"
                 android:textColor="#52514E"
-                android:textSize="11sp" />
+                android:textSize="12sp" />
 
             <TextView
-
-                android:shadowColor="#66000000"
-
-                android:shadowDx="0"
-
-                android:shadowDy="1"
-
-                android:shadowRadius="6"
                 android:id="@+id/widget_refresh"
                 android:layout_width="34dp"
                 android:layout_height="26dp"
                 android:layout_marginStart="4dp"
                 android:gravity="center"
                 android:includeFontPadding="false"
+                android:shadowColor="#33000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="1.2"
                 android:text="↻"
                 android:textColor="#52514E"
                 android:textSize="16sp" />
         </LinearLayout>
 
         <TextView
-
-            android:shadowColor="#66000000"
-
-            android:shadowDx="0"
-
-            android:shadowDy="1"
-
-            android:shadowRadius="6"
             android:id="@+id/widget_detail"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
-            android:maxLines="1"
             android:ellipsize="end"
+            android:maxLines="1"
+            android:shadowColor="#33000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="1.2"
             android:text="直连 · 已连 4小时36分"
             android:textColor="#52514E"
             android:textSize="12sp" />
 
         <TextView
+            android:id="@+id/widget_info"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:shadowColor="#33000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="1.2"
+            android:text="巡检 5 分/轮 · 心跳 0 次 · 检查 0 轮 · 应用 0 个"
+            android:textColor="#52514E"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/widget_info2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:shadowColor="#33000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="1.2"
+            android:text="最近推送 — · 今日超时 0 条"
+            android:textColor="#52514E"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/widget_divider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="6dp" />
+
+                <TextView
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1" />
@@ -132,126 +148,105 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:gravity="center_horizontal"
                 android:orientation="vertical">
 
                 <TextView
-
-                    android:shadowColor="#66000000"
-
-                    android:shadowDx="0"
-
-                    android:shadowDy="1"
-
-                    android:shadowRadius="6"
                     android:id="@+id/widget_n1"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:includeFontPadding="false"
+                    android:shadowColor="#33000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="1.2"
                     android:text="0"
                     android:textColor="#0B0B0B"
                     android:textSize="21sp"
                     android:textStyle="bold" />
 
                 <TextView
-
-                    android:shadowColor="#66000000"
-
-                    android:shadowDx="0"
-
-                    android:shadowDy="1"
-
-                    android:shadowRadius="6"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
                     android:includeFontPadding="false"
+                    android:shadowColor="#33000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="1.2"
                     android:text="今日推送"
                     android:textColor="#52514E"
-                    android:textSize="10sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:gravity="center_horizontal"
                 android:orientation="vertical">
 
                 <TextView
-
-                    android:shadowColor="#66000000"
-
-                    android:shadowDx="0"
-
-                    android:shadowDy="1"
-
-                    android:shadowRadius="6"
                     android:id="@+id/widget_n2"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:includeFontPadding="false"
+                    android:shadowColor="#33000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="1.2"
                     android:text="0"
                     android:textColor="#0B0B0B"
                     android:textSize="21sp"
                     android:textStyle="bold" />
 
                 <TextView
-
-                    android:shadowColor="#66000000"
-
-                    android:shadowDx="0"
-
-                    android:shadowDy="1"
-
-                    android:shadowRadius="6"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
                     android:includeFontPadding="false"
+                    android:shadowColor="#33000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="1.2"
                     android:text="今日断线"
                     android:textColor="#52514E"
-                    android:textSize="10sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:gravity="center_horizontal"
                 android:orientation="vertical">
 
                 <TextView
-
-                    android:shadowColor="#66000000"
-
-                    android:shadowDx="0"
-
-                    android:shadowDy="1"
-
-                    android:shadowRadius="6"
                     android:id="@+id/widget_n3"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:includeFontPadding="false"
+                    android:shadowColor="#33000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="1.2"
                     android:text="0"
                     android:textColor="#0B0B0B"
                     android:textSize="21sp"
                     android:textStyle="bold" />
 
                 <TextView
-
-                    android:shadowColor="#66000000"
-
-                    android:shadowDx="0"
-
-                    android:shadowDy="1"
-
-                    android:shadowRadius="6"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
                     android:includeFontPadding="false"
+                    android:shadowColor="#33000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="1.2"
                     android:text="放开拦截"
                     android:textColor="#52514E"
-                    android:textSize="10sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -261,21 +256,17 @@
             android:layout_weight="1" />
 
         <TextView
-
-            android:shadowColor="#66000000"
-
-            android:shadowDx="0"
-
-            android:shadowDy="1"
-
-            android:shadowRadius="6"
             android:id="@+id/widget_foot"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:maxLines="1"
             android:ellipsize="end"
-            android:text="— 更新 · 点按查看"
+            android:maxLines="1"
+            android:shadowColor="#33000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="1.2"
+            android:text="— 更新 · 上次断线 — · 点按查看"
             android:textColor="#52514E"
-            android:textSize="10sp" />
+            android:textSize="11sp" />
     </LinearLayout>
 </FrameLayout>

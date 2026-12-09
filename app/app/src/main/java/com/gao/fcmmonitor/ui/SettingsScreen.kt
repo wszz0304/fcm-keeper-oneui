@@ -119,6 +119,9 @@ fun SettingsScreen(
     var wText by remember { mutableStateOf(prefs.getString(Widget.KEY_TEXT, Widget.TEXT_AUTO) ?: Widget.TEXT_AUTO) }
     var pickWText by remember { mutableStateOf(false) }
     var pickPriv by remember { mutableStateOf(false) }
+    var adapt by remember { mutableStateOf(prefs.getBoolean(Keeper.KEY_ADAPT, false)) }
+    var adaptLight by remember { mutableStateOf(prefs.getBoolean(Keeper.KEY_ADAPT_LIGHT, true)) }
+    var wDense by remember { mutableStateOf(prefs.getBoolean(Widget.KEY_DENSE, true)) }
     var checking by remember { mutableStateOf(false) }
     var newVer by remember { mutableStateOf<Update.Res.New?>(null) }
     var resetAsk by remember { mutableStateOf(false) }
@@ -131,6 +134,13 @@ fun SettingsScreen(
     val region = st.status?.optString("region").orEmpty()
     val ivl = st.status?.optInt("interval_s", 0) ?: 0
     val ecoDaemon = st.status?.optBoolean("eco") ?: false
+    val adaptDaemon = st.status?.optBoolean("adaptive") ?: adapt
+    val adaptRescue = st.status?.optBoolean("rescue") ?: false
+    val adaptRisk = st.status?.optBoolean("adapt_risk_now") ?: false
+    val lightDaemon = st.status?.optBoolean("light") ?: adaptLight
+    val riskHours = st.status?.optJSONArray("risk_hours")?.let { arr ->
+        (0 until arr.length()).map { arr.optInt(it) }
+    } ?: emptyList()
     val ivlText = if (ivl > 0) "每 ${ivl / 60} 分钟" else "每 3 分钟"
     val mode = st.mode
     val loading = st.loading
@@ -236,6 +246,47 @@ fun SettingsScreen(
                     prefs.edit().putBoolean(MonitorService.KEY_AUTOSTART, it).apply()
                 }
 
+                if (region == "HK") {
+                    toggle(
+                        "自适应保活",
+                        subtitle = buildString {
+                            append("空闲 15 分钟只瞄一眼连接，靠 FCM 自己保活；失活后转 60 秒一轮保活")
+                            if (riskHours.isNotEmpty()) append("；已学习 ${riskHours.size} 个易失活时段")
+                            if (adaptRescue) append("；当前保活中")
+                            else if (adaptRisk) append("；当前处于易失活时段")
+                        },
+                        checked = { adapt }
+                    ) { v ->
+                        adapt = v
+                        prefs.edit().putBoolean(Keeper.KEY_ADAPT, v).apply()
+                        scope.launch {
+                            val r = withContext(Dispatchers.IO) { Keeper.setAdaptive(v) }
+                            onToast(
+                                if (r.code == 0) (if (v) "自适应已开启" else "自适应已关闭")
+                                else "切换失败：${r.out.take(80)}"
+                            )
+                        }
+                    }
+
+                    if (adapt) {
+                        toggle(
+                            "空闲轻巡检",
+                            subtitle = "开：空闲只读一次连接状态，不修防火墙、不扫应用；关：空闲也走完整巡检，更稳但更费",
+                            checked = { adaptLight }
+                        ) { v ->
+                            adaptLight = v
+                            prefs.edit().putBoolean(Keeper.KEY_ADAPT_LIGHT, v).apply()
+                            scope.launch {
+                                val r = withContext(Dispatchers.IO) { Keeper.setLight(v) }
+                                onToast(
+                                    if (r.code == 0) (if (v) "空闲轻巡检已打开" else "空闲轻巡检已关闭")
+                                    else "切换失败：${r.out.take(80)}"
+                                )
+                            }
+                        }
+                    }
+                }
+
                 toggle(
                     "后台省电",
                     subtitle = "界面切到后台后轮询从 1 分钟放宽到 3 分钟；守护进程照旧巡检，假在线判定不受影响",
@@ -251,6 +302,9 @@ fun SettingsScreen(
                         append(if (region == "HK") "$ivlText 检查一次（港版已放宽，避免误判假在线）"
                         else "$ivlText 检查一次 GCM 状态；受 root / Shizuku 托管常驻")
                         if (ecoDaemon) append("；当前空闲，已降到低功耗周期")
+                        if (adaptDaemon) append(if (adaptRescue) "；自适应保活中（60 秒一轮）"
+                        else if (lightDaemon) "；自适应空闲（只瞄连接）"
+                        else "；自适应空闲（完整巡检）")
                     },
                     value = if (loading) "…" else daemonVer
                 )
@@ -259,6 +313,17 @@ fun SettingsScreen(
 
         item {
             SettingsGroup("桌面小组件") {
+                toggle(
+                    "详细内容",
+                    subtitle = "开：多显示巡检/心跳、最近推送与超时、上次断线（两行信息 + 分隔线）；关：回到简洁版，只留状态、今日推送和更新时间",
+                    checked = { wDense }
+                ) { v ->
+                    wDense = v
+                    prefs.edit().putBoolean(Widget.KEY_DENSE, v).apply()
+                    Widget.refresh(appContext)
+                    onToast(if (v) "小组件已切到详细版" else "小组件已切回简洁版")
+                }
+
                 row(
                     "添加 2×2",
                     subtitle = "状态点 + 一句话状态 + 今日推送，塞在角落看",

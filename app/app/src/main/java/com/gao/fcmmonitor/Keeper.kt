@@ -41,6 +41,10 @@ object Keeper {
 
     private val ASSETS = listOf("fcm-keeper", "start.sh", "stop.sh")
 
+    /** 自适应保活（港版）与它的空闲轻巡检开关，值存在 App 的 prefs 里 */
+    const val KEY_ADAPT = "adaptive"
+    const val KEY_ADAPT_LIGHT = "adapt_light"
+
     /**
      * 把 APK 内置的守护程序释放到数据目录并启动。
      * root 模式放私有目录（root 能读）；Shizuku 是 shell 用户，只能读外部私有目录，
@@ -76,7 +80,31 @@ object Keeper {
             fi
             sh ${'$'}D/start.sh ${'$'}D
         """.trimIndent()
-        return Priv.exec(script, 60).let { Result(it.code, it.text) }
+        val res = Priv.exec(script, 60).let { Result(it.code, it.text) }
+        if (res.code == 0) {
+            // 守护进程起来了，把 App 里的两个开关落到数据目录（自适应 / 轻巡检）
+            val sp = ctx.getSharedPreferences(MonitorService.PREFS, Context.MODE_PRIVATE)
+            if (sp.getBoolean(KEY_ADAPT, false)) setAdaptive(true)
+            if (!sp.getBoolean(KEY_ADAPT_LIGHT, true)) setLight(false) else setLight(true)
+        }
+        return res
+    }
+
+    /**
+     * 自适应模式：数据目录里放一个 adaptive 文件即开启，守护每轮 stat 一次，不用重启。
+     * 关掉就是删文件，守护立刻回到常规 / 低功耗逻辑。
+     */
+    fun setAdaptive(on: Boolean): Result {
+        val d = dataDir()
+        val cmd = if (on) "mkdir -p $d && : > $d/adaptive" else "rm -f $d/adaptive"
+        return Priv.exec(cmd).let { Result(it.code, it.text) }
+    }
+
+    /** 空闲轻巡检：默认开（没有 no-light 文件）；关掉时放 no-light 文件，空闲也走完整巡检 */
+    fun setLight(on: Boolean): Result {
+        val d = dataDir()
+        val cmd = if (on) "rm -f $d/no-light" else "mkdir -p $d && : > $d/no-light"
+        return Priv.exec(cmd).let { Result(it.code, it.text) }
     }
 
     fun stop(): Result = Priv.exec("sh ${dataDir()}/stop.sh ${dataDir()}")

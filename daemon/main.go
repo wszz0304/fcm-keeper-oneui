@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const version = "0.8.4"
+const version = "0.9.0"
 
 // ecoHealthyRuns 是进入低功耗档所需的连续健康轮数（轮数 × 基础周期 ≈ 20 分钟）。
 const ecoHealthyRuns = 4
@@ -24,6 +24,10 @@ var procRoot = os.Geteuid() == 0
 type Config struct {
 	Interval      time.Duration // 基础检查周期
 	MaxInterval   time.Duration // 低功耗上限：连接健康且没有新推送时放宽到这个周期
+	Adaptive      time.Duration // 自适应空闲周期：只瞄一眼连接，不做修复
+	AdaptiveStale time.Duration // 空闲档下多久没收到服务器数据就认为可疑，转入保活
+	RiskInterval  time.Duration // 学习到的高失活时段用的周期（走完整巡检 + 心跳）
+	RescueInterval time.Duration // 失活后的保活周期
 	FreshWindow   time.Duration // 这段时间内收到过服务器数据就视为存活，不再发心跳
 	AckWait       time.Duration // 发心跳后等 Ack 的时间
 	ReconnectWait time.Duration // 强制重连后等 Connected 的时间
@@ -37,6 +41,10 @@ func defaultConfig() Config {
 	return Config{
 		Interval:      3 * time.Minute,
 		MaxInterval:   6 * time.Minute,
+		Adaptive:      10 * time.Minute,
+		AdaptiveStale: 30 * time.Minute,
+		RiskInterval:  3 * time.Minute,
+		RescueInterval: 60 * time.Second,
 		FreshWindow:   90 * time.Second,
 		AckWait:       15 * time.Second,
 		ReconnectWait: 20 * time.Second,
@@ -78,6 +86,12 @@ type Status struct {
 	Region          string    `json:"region,omitempty"`
 	IntervalS       int       `json:"interval_s,omitempty"` // 当前生效的周期
 	Eco             bool      `json:"eco,omitempty"`        // true 表示正处于低功耗放大周期
+	Adaptive        bool      `json:"adaptive,omitempty"`   // 自适应模式已开启
+	Rescue          bool      `json:"rescue,omitempty"`     // 自适应模式下正处于保活状态
+	RiskHours       []int     `json:"risk_hours,omitempty"` // 学习到的高失活小时（0-23）
+	AdaptEvents     int       `json:"adapt_events,omitempty"` // 累计记录的失活次数
+	AdaptNow        bool      `json:"adapt_risk_now,omitempty"` // 当前小时是否命中高风险时段
+	Light           bool      `json:"light,omitempty"`      // 空闲轻巡检是否开着（只读连接状态）
 }
 
 type Keeper struct {
@@ -91,6 +105,12 @@ type Keeper struct {
 	cur       time.Duration // 当前生效的检查周期
 	healthy   int           // 连续健康轮数，够 2 轮才放宽
 	hotUntil  time.Time     // 刚修过东西的一段时间内保持常规周期
+	learn     *Learn        // 失活时段统计，自适应模式用
+	adaptive  bool          // 自适应模式是否开启（看数据目录里的 adaptive 文件）
+	rescue    bool          // 自适应模式下是否处于保活状态
+	adaptOK   int           // 保活后连续健康轮数
+	lastRisk  bool          // 上一轮是否处于高风险时段，用来只打一次日志
+	light     bool          // 空闲档是否只瞄一眼连接（数据目录里有 no-light 文件表示关掉）
 	lastG     GcmState      // 本轮 dumpsys 结果，供历史采样复用，避免多跑一次
 	lastSA    SamsungGms
 	hasDump   bool
@@ -146,6 +166,31 @@ func (k *Keeper) waitFor(since time.Time, timeout time.Duration, pred func(strin
 // cycle 是一次完整检查：近期有数据→跳过；否则发心跳，没有 Ack 就判定假在线并强制重连。
 func (k *Keeper) cycle() {
 	k.st.Checks++
+	// 自适应空闲档：不修防火墙、不碰三星、不扫应用，只读一次连接状态。
+	// 连接没了或者太久没有服务器数据，就转入保活，下一轮开始完整巡检。
+	if k.adaptive && k.light && !k.rescue && !k.riskNow() {
+		g, err := k.sh.dump()
+		if err != nil {
+			k.st.LastCheck = "error: " + err.Error()
+			k.log("ERROR %v", err)
+			return
+		}
+		k.observe(g)
+		k.lastG, k.hasDump = g, true
+		if !g.Connected {
+			k.enterRescue("未连接")
+			k.reconnect(g, "adapt-offline")
+			return
+		}
+		age := time.Since(g.lastServerData())
+		if age > k.cfg.AdaptiveStale {
+			k.enterRescue(fmt.Sprintf("%d 分钟没有服务器数据", int(age.Minutes())))
+			k.st.LastCheck = "suspect: 长时间没有数据，转入保活"
+			return
+		}
+		k.st.LastCheck = fmt.Sprintf("idle: %ds 前收到过数据", int(age.Seconds()))
+		return
+	}
 	if procRoot {
 		if n, err := ensureFirewall(); err != nil {
 			k.log("ERROR 放行规则写入失败：%v", err)
@@ -169,7 +214,11 @@ func (k *Keeper) cycle() {
 		k.reconnect(g, "not-connected")
 		return
 	}
-	if age := time.Since(g.lastServerData()); age < k.cfg.FreshWindow {
+	fresh := k.cfg.FreshWindow
+	if k.adaptive && k.riskNow() && fresh > 90*time.Second {
+		fresh = 90 * time.Second // 高风险时段每轮都心跳一次，宁可多发一条
+	}
+	if age := time.Since(g.lastServerData()); age < fresh {
 		k.st.LastCheck = fmt.Sprintf("alive: %ds 前收到过数据", int(age.Seconds()))
 		return
 	}
@@ -309,6 +358,18 @@ func (k *Keeper) repairMark() int {
 // 也就是低功耗档最坏情况下发现问题的延迟从 5 分钟变成 10 分钟（港版），
 // 出问题后马上回到 5 分钟。
 func (k *Keeper) pickInterval() time.Duration {
+	// 自适应档：空闲几乎不管（只瞄连接），失活后 60 秒一轮保活，
+	// 学习到的高失活时段按 RiskInterval 走完整巡检（含心跳）。
+	if k.adaptive {
+		switch {
+		case k.rescue:
+			return k.cfg.RescueInterval
+		case k.riskNow():
+			return k.cfg.RiskInterval
+		default:
+			return k.cfg.Adaptive
+		}
+	}
 	base, max := k.cfg.Interval, k.cfg.MaxInterval
 	if max <= base {
 		max = base
@@ -338,10 +399,108 @@ func (k *Keeper) retune(wt *WakeTimer) {
 		k.log("ERROR 调整检查周期失败：%v", err)
 		return
 	}
-	if k.st.Eco {
+	switch {
+	case k.adaptive && k.rescue:
+		k.log("自适应：已转入保活，%s 一轮完整巡检（防火墙/三星/白名单/心跳全开）", next)
+	case k.adaptive && k.riskNow():
+		k.log("自适应：命中高失活时段（%d 点），%s 一轮并每轮发心跳", k.now().Hour(), next)
+	case k.adaptive:
+		k.log("自适应空闲：%s 一轮，只瞄一眼连接状态", next)
+	case k.st.Eco:
 		k.log("低功耗：连接健康且空闲，检查周期放宽到 %s（假在线判定不变）", next)
-	} else {
+	default:
 		k.log("回到常规周期 %s", next)
+	}
+}
+
+// now 取本地时间：守护跑在 Android 上，进程默认时区常常是 UTC，
+// 学习出来的「几点容易失活」必须按用户看到的本地钟点算。
+func (k *Keeper) now() time.Time {
+	t := time.Now()
+	if k.sh != nil && k.sh.loc != nil {
+		t = t.In(k.sh.loc)
+	}
+	return t
+}
+
+// riskNow 判断当前小时是不是学习到的高失活时段。
+func (k *Keeper) riskNow() bool {
+	if k.learn == nil {
+		return false
+	}
+	ok, _ := k.learn.risky(k.now().Hour())
+	return ok
+}
+
+// enterRescue 从空闲档转入保活：记一次失活（按小时累计），并立即改周期。
+func (k *Keeper) enterRescue(reason string) {
+	if k.rescue {
+		return
+	}
+	k.rescue = true
+	k.adaptOK = 0
+	hour, n := 0, 0
+	if k.learn != nil {
+		hour, n = k.learn.add(k.now(), reason)
+	}
+	k.log("自适应：发现失活（%s），%d 点累计 %d 次 → 转入保活", reason, hour, n)
+	k.st.Rescue = true
+	if k.learn != nil {
+		k.st.AdaptEvents = k.learn.total()
+		k.st.RiskHours = k.learn.riskHours()
+	}
+}
+
+// leaveRescue 保活结束，回到空闲档。
+func (k *Keeper) leaveRescue() {
+	if !k.rescue {
+		return
+	}
+	k.rescue = false
+	k.adaptOK = 0
+	k.st.Rescue = false
+	k.log("自适应：连续 %d 轮健康，回到空闲档（%s 一轮）", 2, k.cfg.Adaptive)
+}
+
+// syncAdaptive 每轮看一次数据目录里的 adaptive / no-light 文件，App 开/关不用重启守护。
+func (k *Keeper) syncAdaptive() {
+	k.syncLight()
+	_, err := os.Stat(k.cfg.Dir + "/adaptive")
+	on := err == nil
+	if on == k.adaptive {
+		return
+	}
+	k.adaptive = on
+	k.st.Adaptive = on
+	if !on {
+		k.rescue = false
+		k.st.Rescue = false
+		k.st.AdaptNow = false
+		k.log("自适应：已关闭，回到常规/低功耗逻辑")
+		return
+	}
+	if k.learn != nil {
+		k.st.AdaptEvents = k.learn.total()
+		k.st.RiskHours = k.learn.riskHours()
+	}
+	k.log("自适应：已开启（空闲 %s 一轮，失活后 %s 一轮保活）", k.cfg.Adaptive, k.cfg.RescueInterval)
+}
+
+// syncLight 读 no-light 文件：没有文件 = 空闲档只瞄一眼连接（省），
+// 有文件 = 空闲档也走完整巡检（稳，但每轮都要 dumpsys + 心跳）。
+func (k *Keeper) syncLight() {
+	_, err := os.Stat(k.cfg.Dir + "/no-light")
+	on := err != nil
+	k.st.Light = on
+	if on == k.light {
+		return
+	}
+	k.light = on
+	k.st.Light = on
+	if on {
+		k.log("自适应：空闲轻巡检已打开（只读连接状态，不修不改）")
+	} else {
+		k.log("自适应：空闲轻巡检已关闭（空闲也走完整巡检）")
 	}
 }
 
@@ -368,6 +527,18 @@ func daemon(cfg Config) error {
 			cfg.MaxInterval = cfg.Interval * 2
 		}
 	}
+	// 测试用：把自适应的三档周期也压短，方便在真机上几十秒验证一轮
+	for env, dst := range map[string]*time.Duration{
+		"FCM_KEEPER_ADAPTIVE": &cfg.Adaptive,
+		"FCM_KEEPER_RISK":     &cfg.RiskInterval,
+		"FCM_KEEPER_RESCUE":   &cfg.RescueInterval,
+	} {
+		if v := os.Getenv(env); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				*dst = time.Duration(n) * time.Second
+			}
+		}
+	}
 	if err := os.MkdirAll(cfg.Dir, 0755); err != nil {
 		return err
 	}
@@ -384,6 +555,9 @@ func daemon(cfg Config) error {
 	k.st.Region = region
 	k.st.IntervalS = int(cfg.Interval.Seconds())
 	k.hist = openHistory(cfg.Dir)
+	k.learn = openLearn(cfg.Dir)
+	k.light = true // 默认轻巡检：没有 no-light 文件就是开
+	k.syncAdaptive()
 	if b, err := os.ReadFile(cfg.Dir + "/hosts"); err == nil && mountedByUs(cfg.Dir+"/hosts") {
 		for _, l := range strings.Split(string(b), "\n") {
 			if f := strings.Fields(l); len(f) == 2 && f[1] == "mtalk.google.com" {
@@ -391,24 +565,32 @@ func daemon(cfg Config) error {
 			}
 		}
 	}
-	k.cur = cfg.Interval
+	k.cur = k.pickInterval()
+	k.st.IntervalS = int(k.cur.Seconds())
 	wt, err := newWakeTimer(k.cur)
 	if err != nil {
 		return err
 	}
 	k.st.Wakeable = wt.Wakeable
-	k.log("启动 v%s pid=%d 模式=%s 区域=%s 周期=%s 唤醒定时器=%v",
-		version, os.Getpid(), k.st.Mode, region, cfg.Interval, wt.Wakeable)
+	k.log("启动 v%s pid=%d 模式=%s 区域=%s 周期=%s 自适应=%v 轻巡检=%v 唤醒定时器=%v",
+		version, os.Getpid(), k.st.Mode, region, k.cur, k.adaptive, k.light, wt.Wakeable)
+	if k.adaptive && len(k.st.RiskHours) > 0 {
+		k.log("自适应：已学习到高失活时段 %v（共记录 %d 次），到点提前保活", k.st.RiskHours, k.st.AdaptEvents)
+	}
 	lastZone := time.Now()
 	for {
-		if k.st.Eco {
+		switch {
+		case k.adaptive && !k.rescue:
+			acquireWakeLock(20 * time.Second) // 空闲档只够读一次 dumpsys
+		case k.st.Eco:
 			acquireWakeLock(30 * time.Second) // 低功耗档只持有必要时间，异常时会自动延长判定窗口
-		} else {
+		default:
 			acquireWakeLock(90 * time.Second)
 		}
 		if time.Since(lastZone) > time.Hour {
 			k.sh.loc, lastZone = localZone(), time.Now()
 		}
+		k.syncAdaptive()
 		if _, err := os.Stat(cfg.Dir + "/disable"); err == nil {
 			k.st.LastCheck = "disabled"
 		} else {
@@ -417,6 +599,27 @@ func daemon(cfg Config) error {
 			k.recordHistory()
 			if k.repairMark() != mark {
 				k.hotUntil = time.Now().Add(10 * time.Minute)
+			}
+			if k.adaptive {
+				// 保活什么时候算结束：连续 2 轮「连着 + 有数据」就回空闲档
+				if k.rescue && k.st.Connected && strings.HasPrefix(k.st.LastCheck, "alive") {
+					k.adaptOK++
+					if k.adaptOK >= 2 {
+						k.leaveRescue()
+					}
+				} else if k.rescue && !k.st.Connected {
+					k.adaptOK = 0
+				}
+				ok, n := k.learn.risky(time.Now().Hour())
+				k.st.AdaptNow = ok
+				if ok != k.lastRisk {
+					k.lastRisk = ok
+					if ok {
+						k.log("自适应：学习到 %d 点是高失活时段（%d 次），提前保活 + 每轮心跳", time.Now().Hour(), n)
+					}
+				}
+				k.st.AdaptEvents = k.learn.total()
+				k.st.RiskHours = k.learn.riskHours()
 			}
 			k.retune(wt)
 		}
