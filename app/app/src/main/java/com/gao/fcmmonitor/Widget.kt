@@ -335,11 +335,12 @@ object Widget {
 
         val hm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at))
         val dense = prefs(ctx).getBoolean(KEY_DENSE, true)
-        if (!dense) {
-            rv.setViewVisibility(R.id.widget_info, android.view.View.GONE)
-            rv.setViewVisibility(R.id.widget_info2, android.view.View.GONE)
-            rv.setViewVisibility(R.id.widget_divider, android.view.View.GONE)
-        }
+        // 两档都要显式给可见性：桌面刷新 RemoteViews 时是「在原视图上重放动作」而不是重新 inflate，
+        // 只在简洁版设 GONE 的话，切回详细版这些行会一直保持 GONE，看起来像没切换。
+        val infoVis = if (dense) android.view.View.VISIBLE else android.view.View.GONE
+        rv.setViewVisibility(R.id.widget_info, infoVis)
+        rv.setViewVisibility(R.id.widget_info2, infoVis)
+        rv.setViewVisibility(R.id.widget_divider, infoVis)
         if (layout == R.layout.widget_small) {
             // 详细版：数字靠左、内容在下方；简洁版：数字组居中（上下各留一段空白）
             val v = android.view.View.VISIBLE
@@ -354,6 +355,9 @@ object Widget {
             // 简洁版：更新时间挪到刷新按钮左边，底部那行收起，主数字放大
             rv.setViewVisibility(R.id.widget_headtime, if (dense) g else v)
             rv.setViewVisibility(R.id.widget_foot, if (dense) v else g)
+            // 「断线 / 放开」只在简洁版作为居中副行；详细版上方信息区已经有巡检、最近推送，
+            // 再把这行贴在大数字底下会像数字的附注，看着串味，所以详细版收起。
+            rv.setViewVisibility(R.id.widget_mini, if (dense) g else v)
             rv.setTextColor(R.id.widget_headtime, secondary)
             if (!dense) {
                 rv.setTextViewText(R.id.widget_headtime, if (failed) "读取失败" else hm)

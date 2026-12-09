@@ -321,6 +321,8 @@ fun SettingsScreen(
                 ) { v ->
                     wDense = v
                     prefs.edit().putBoolean(Widget.KEY_DENSE, v).apply()
+                    // 先用缓存快照重画一次，立刻能看出两档差别；再去取新数据（取数要 su，可能慢或被挡）
+                    Widget.repaint(appContext)
                     Widget.refresh(appContext)
                     onToast(if (v) "小组件已切到详细版" else "小组件已切回简洁版")
                 }
