@@ -122,6 +122,7 @@ fun SettingsScreen(
     val ivl = st.status?.optInt("interval_s", 0) ?: 0
     val ivlText = if (ivl > 0) "每 ${ivl / 60} 分钟" else "每 3 分钟"
     val mode = st.mode
+    val loading = st.loading
 
     LazyColumn(
         Modifier
@@ -129,13 +130,11 @@ fun SettingsScreen(
             .padding(horizontal = 14.dp),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
     ) {
+        item { ScreenTopBar("设置", onBack) }
+
         item {
-            ScreenTopBar("设置", onBack)
-        }
-        item { GroupTitle("权限", first = true) }
-        item {
-            CardBox(padH = 0, padV = 0) {
-                SettingsRow(
+            SettingsGroup("权限", first = true) {
+                row(
                     "提权方式",
                     subtitle = when (privPref) {
                         MonitorService.PRIV_ROOT -> "只用 root；root 不可用时退回自动"
@@ -149,27 +148,33 @@ fun SettingsScreen(
                     },
                     arrow = true
                 ) { pickPriv = true }
-                HRule(startIndent = 16)
-                SettingsRow(
+
+                row(
                     "当前授权",
-                    subtitle = when {
+                    subtitle = if (loading) "正在读取当前授权…" else when {
                         mode == Priv.Mode.ROOT -> "root 可用，完整功能（防火墙 / hosts / 杀连接）"
                         mode == Priv.Mode.SHIZUKU && Priv.effectiveRoot() -> "Shizuku 授权，且服务端是 root，完整功能可用"
                         mode == Priv.Mode.SHIZUKU -> "Shizuku 模式：只能监控与重连，改防火墙 / hosts 需要 root"
                         else -> "未取得 root，也没有 Shizuku 授权"
                     },
-                    value = mode.label
+                    value = if (loading) "…" else mode.label
                 )
-                HRule(startIndent = 16)
-                val shRun = Priv.shizukuRunning()
-                val shGranted = Priv.shizukuGranted()
+
                 when {
-                    !shRun -> SettingsRow("Shizuku", "未检测到 Shizuku 服务，可先安装并启动 Shizuku", value = "不可用")
-                    !shGranted -> SettingsRow("申请 Shizuku 授权", "没有 root 时用它降级运行", arrow = true) {
+                    !Priv.shizukuRunning() -> row(
+                        "Shizuku",
+                        subtitle = "未检测到 Shizuku 服务，可先安装并启动 Shizuku",
+                        value = "不可用"
+                    )
+                    !Priv.shizukuGranted() -> row(
+                        "申请 Shizuku 授权",
+                        subtitle = "没有 root 时用它降级运行",
+                        arrow = true
+                    ) {
                         val msg = Priv.requestShizuku()
                         onToast(msg.ifEmpty { "已提交给 Shizuku，请在弹出的窗口里允许" })
                     }
-                    else -> SettingsRow(
+                    else -> row(
                         "Shizuku",
                         subtitle = if (Priv.effectiveRoot()) "已授权（服务端为 root，通道里等同 root）"
                         else "已授权（shell 身份，仅监控与重连）",
@@ -185,10 +190,9 @@ fun SettingsScreen(
             }
         }
 
-        item { GroupTitle("外观") }
         item {
-            CardBox(padH = 0, padV = 0) {
-                SettingsRow(
+            SettingsGroup("外观") {
+                row(
                     "主题",
                     subtitle = "跟随系统时随系统深色模式自动切换",
                     value = when (theme) {
@@ -198,11 +202,11 @@ fun SettingsScreen(
                     },
                     arrow = true
                 ) { pickTheme = true }
-                HRule(startIndent = 16)
-                SettingsSwitch(
+
+                toggle(
                     "显示包名与版本信息",
-                    "开启后在设置里多出一块信息：包名、版本号、守护进程版本、设备与系统",
-                    showBuild
+                    subtitle = "开启后在设置里多出一块信息：包名、版本号、守护进程版本、设备与系统",
+                    checked = showBuild
                 ) {
                     showBuild = it
                     prefs.edit().putBoolean(MonitorService.KEY_SHOW_BUILD, it).apply()
@@ -210,31 +214,29 @@ fun SettingsScreen(
             }
         }
 
-        item { GroupTitle("运行") }
         item {
-            CardBox(padH = 0, padV = 0) {
-                SettingsSwitch(
+            SettingsGroup("运行") {
+                toggle(
                     "自动启动守护进程",
-                    "取得 root 或 Shizuku 后自动拉起；主页点「停止」后本次开机内不再自动启动",
-                    autostart
+                    subtitle = "取得 root 或 Shizuku 后自动拉起；主页点「停止」后本次开机内不再自动启动",
+                    checked = autostart
                 ) {
                     autostart = it
                     prefs.edit().putBoolean(MonitorService.KEY_AUTOSTART, it).apply()
                 }
-                HRule(startIndent = 16)
-                SettingsRow(
+
+                row(
                     "守护进程",
                     subtitle = if (region == "HK") "$ivlText 检查一次（港版已放宽，避免误判假在线）"
                     else "$ivlText 检查一次 GCM 状态；受 root / Shizuku 托管常驻",
-                    value = daemonVer
+                    value = if (loading) "…" else daemonVer
                 )
             }
         }
 
-        item { GroupTitle("电池与后台") }
         item {
-            CardBox(padH = 0, padV = 0) {
-                SettingsRow(
+            SettingsGroup("电池与后台") {
+                row(
                     "本应用的电池优化",
                     subtitle = if (ignored) "已在白名单，Doze 时不会被掐掉；点一下可取消"
                     else "未加白名单，深度休眠时可能收不到监控通知",
@@ -248,18 +250,18 @@ fun SettingsScreen(
                         }
                     } else requestIgnoreBattery()
                 }
-                HRule(startIndent = 16)
-                SettingsRow(
+
+                row(
                     "FCM 应用",
                     subtitle = "支持 FCM 的应用，可一键加白名单 / 设为活跃",
                     value = "${fcmCount ?: "…"} 个",
                     arrow = true
                 ) { onOpenApps() }
-                HRule(startIndent = 16)
-                SettingsSwitch(
+
+                toggle(
                     "自动维持电池白名单",
-                    "守护程序每轮按清单复检，被三星降级就再改回来；关掉后只留一次性优化",
-                    keep
+                    subtitle = "守护程序每轮按清单复检，被三星降级就再改回来；关掉后只留一次性优化",
+                    checked = keep
                 ) { on ->
                     keep = on
                     prefs.edit().putBoolean(MonitorService.KEY_APPS_KEEP, on).apply()
@@ -274,9 +276,9 @@ fun SettingsScreen(
                         )
                     }
                 }
-                HRule(startIndent = 16)
+
                 val fix = remember { Hygiene.fcmfixInstalled(appContext) }
-                SettingsRow(
+                row(
                     "fcmfix 模块",
                     subtitle = if (fix) "已安装：LSPosed 模块，放行发给已停止应用的 FCM 广播"
                     else "未安装：系统仍会丢弃发给已停止应用的 FCM 广播",
@@ -293,23 +295,14 @@ fun SettingsScreen(
         }
 
         if (showBuild) {
-            item { GroupTitle("信息") }
             item {
-                CardBox(padH = 0, padV = 0) {
-                    SettingsRow("包名", value = appContext.packageName)
-                    HRule(startIndent = 16)
-                    SettingsRow("版本", value = "$appVer（$code）")
-                    HRule(startIndent = 16)
-                    SettingsRow("守护进程", value = daemonVer)
-                    HRule(startIndent = 16)
-                    SettingsRow("设备", value = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
-                    HRule(startIndent = 16)
-                    SettingsRow(
-                        "系统",
-                        value = "Android ${android.os.Build.VERSION.RELEASE}（API ${android.os.Build.VERSION.SDK_INT}）"
-                    )
-                    HRule(startIndent = 16)
-                    SettingsRow(
+                SettingsGroup("信息") {
+                    row("包名", value = appContext.packageName)
+                    row("版本", value = "$appVer（$code）")
+                    row("守护进程", value = daemonVer)
+                    row("设备", value = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+                    row("系统", value = "Android ${android.os.Build.VERSION.RELEASE}（API ${android.os.Build.VERSION.SDK_INT}）")
+                    row(
                         "提权通道",
                         subtitle = if (Priv.effectiveRoot()) "当前通道具备 root 能力" else "当前通道为 shell 身份",
                         value = mode.label
@@ -318,17 +311,16 @@ fun SettingsScreen(
             }
         }
 
-        item { GroupTitle("关于") }
         item {
-            CardBox(padH = 0, padV = 0) {
-                SettingsRow(
+            SettingsGroup("关于") {
+                row(
                     "关于 FCM 监控",
                     subtitle = "项目说明、致谢与开发者",
                     value = "版本 $appVer",
                     arrow = true
                 ) { onOpenAbout() }
-                HRule(startIndent = 16)
-                SettingsRow(
+
+                row(
                     "恢复默认设置",
                     subtitle = "主题跟随系统、自动启动开、自动维持开、提权自动、隐藏版本信息",
                     value = "重置",

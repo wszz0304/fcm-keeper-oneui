@@ -105,3 +105,11 @@ fun prettyCheck(raw: String): String {
     return body.replace(Regex("(\\d+)s\\b"), "$1 秒")
         .replace("秒 前", "秒前").replace(Regex("\\s+"), " ")
 }
+
+/**
+ * 页面路由。
+ *
+ * 加新页面：这里加一项，再去 `MainActivity.App()` 的 `when (route)` 里挂一个 `@Composable` 分支；
+ * 需要额外参数（比如统计页的 kind）就在 MainActivity 里补一个 `mutableStateOf` 字段。
+ */
+internal enum class Route { HOME, DETAIL, LOG, APPS, SETTINGS, ABOUT, CHART, STATS }

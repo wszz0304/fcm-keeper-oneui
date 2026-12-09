@@ -59,10 +59,15 @@ internal lateinit var prefs: SharedPreferences
     private set
 
 class MainActivity : ComponentActivity() {
+
+    private companion object {
+        const val STATE_ROUTE = "route"
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var refreshJob: Job? = null
     private var state by mutableStateOf(UiState())
-    private var route by mutableStateOf("home")
+    private var route by mutableStateOf(Route.HOME)
     private var showWelcome by mutableStateOf(false)
     private var statsKind by mutableStateOf("push")
 
@@ -90,6 +95,9 @@ class MainActivity : ComponentActivity() {
         applySystemBars()
 
         showWelcome = !prefs.getBoolean(MonitorService.KEY_WELCOME, false)
+        // 切换主题会 recreate()，这里把页面带回来，别每次切完都掉回首页。
+        route = savedInstanceState?.getString(STATE_ROUTE)
+            ?.let { runCatching { Route.valueOf(it) }.getOrNull() } ?: Route.HOME
 
         setContent { App() }
 
@@ -99,11 +107,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_ROUTE, route.name)
+    }
+
     override fun onResume() {
         super.onResume()
         refreshJob = scope.launch {
             while (isActive) {
-                val (s, err) = withContext(Dispatchers.IO) { Keeper.snapshot() }
+                var (s, err) = withContext(Dispatchers.IO) { Keeper.snapshot() }
+                // recreate（切主题）或刚启动时 su 偶尔会抢一次，失败就补一次，免得界面短暂显示「未授权」。
+                if (s == null) {
+                    delay(700)
+                    val again = withContext(Dispatchers.IO) { Keeper.snapshot() }
+                    s = again.first
+                    err = again.second
+                }
                 state = parseState(s, err)
                 delay(10_000)
             }
@@ -140,11 +160,8 @@ class MainActivity : ComponentActivity() {
         }
 
         FcmTheme(pal) {
-            BackHandler(enabled = route != "home") {
-                route = when (route) {
-                    "about" -> "settings"
-                    else -> "home"
-                }
+            BackHandler(enabled = route != Route.HOME) {
+                route = if (route == Route.ABOUT) Route.SETTINGS else Route.HOME
             }
             Box(
                 Modifier
@@ -152,34 +169,34 @@ class MainActivity : ComponentActivity() {
                     .background(pal.page.cc())
             ) {
                 when (route) {
-                    "home" -> HomeScreen(
+                    Route.HOME -> HomeScreen(
                         st = state,
                         listState = listState,
                         labelOf = { labelOf(it) },
                         onToggle = { onToggle() },
                         onCheck = { onCheckNow() },
-                        onOpenChart = { route = "chart" },
-                        onOpenStats = { kind -> statsKind = kind; route = "stats" }
+                        onOpenChart = { route = Route.CHART },
+                        onOpenStats = { kind -> statsKind = kind; route = Route.STATS }
                     )
-                    "chart" -> ChartDetailScreen(state, { labelOf(it) }) { route = "home" }
-                    "stats" -> StatsScreen(state, statsKind, { labelOf(it) }) { route = "home" }
-                    "detail" -> DetailScreen(state, { copyToClipboard(it, "详情已复制") }) { route = "home" }
-                    "log" -> LogScreen({ Keeper.log(300) }, { copyToClipboard(it, "日志已复制") }) { route = "home" }
-                    "apps" -> AppsScreen({ toast(it) }) { route = "home" }
-                    "settings" -> SettingsScreen(
+                    Route.CHART -> ChartDetailScreen(state, { labelOf(it) }) { route = Route.HOME }
+                    Route.STATS -> StatsScreen(state, statsKind, { labelOf(it) }) { route = Route.HOME }
+                    Route.DETAIL -> DetailScreen(state, { copyToClipboard(it, "详情已复制") }) { route = Route.HOME }
+                    Route.LOG -> LogScreen({ Keeper.log(300) }, { copyToClipboard(it, "日志已复制") }) { route = Route.HOME }
+                    Route.APPS -> AppsScreen({ toast(it) }) { route = Route.HOME }
+                    Route.SETTINGS -> SettingsScreen(
                         st = state,
                         appVer = appVersion(),
                         code = appVersionCode(),
-                        onBack = { route = "home" },
+                        onBack = { route = Route.HOME },
                         onRecreate = { recreate() },
                         onToast = { toast(it) },
-                        onOpenApps = { route = "apps" },
-                        onOpenAbout = { route = "about" }
+                        onOpenApps = { route = Route.APPS },
+                        onOpenAbout = { route = Route.ABOUT }
                     )
-                    "about" -> AboutScreen(appVersion()) { route = "settings" }
+                    Route.ABOUT -> AboutScreen(appVersion()) { route = Route.SETTINGS }
                 }
 
-                if (route == "home") BottomNav(navVisible = navVisible) { route = it }
+                if (route == Route.HOME) BottomNav(navVisible = navVisible) { route = it }
 
                 if (showWelcome) {
                     Box(
@@ -198,10 +215,15 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun BottomNav(navVisible: Boolean, onPick: (String) -> Unit) {
+    private fun BottomNav(navVisible: Boolean, onPick: (Route) -> Unit) {
         val pal = LocalPal.current
         val shift by animateFloatAsState(if (navVisible) 0f else 1f, label = "nav")
-        val items = listOf("detail" to "详情", "log" to "日志", "apps" to "应用", "settings" to "设置")
+        val items = listOf(
+            Route.DETAIL to "详情",
+            Route.LOG to "日志",
+            Route.APPS to "应用",
+            Route.SETTINGS to "设置"
+        )
         Box(
             Modifier
                 .fillMaxSize()
