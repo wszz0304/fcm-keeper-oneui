@@ -488,7 +488,7 @@ class MainActivity : Activity() {
         renderRecent(pushes)
     }
 
-    /** 最近推送：最近 1000 条，每 20 条一组、每页 5 组，点组头展开（同时只展开一组）。 */
+    /** 最近推送：最近 800 条，每 20 条一组、每页 5 组，点组头展开（同时只展开一组）。 */
     private fun renderRecent(all: List<PushPt>) {
         val list = all.takeLast(PUSH_LIMIT).reversed()
         recentHeader.text = if (list.isEmpty()) "暂无" else
@@ -1964,7 +1964,7 @@ class MainActivity : Activity() {
     private fun onCheckNow() = runAction("立即检查") { Keeper.checkNow() }
 
     companion object {
-        private const val PUSH_LIMIT = 1000
+        private const val PUSH_LIMIT = 800
         private const val GROUP_SIZE = 20
         private const val PAGE_GROUPS = 5
 

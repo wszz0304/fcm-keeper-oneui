@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const version = "0.8.2"
+const version = "0.8.3"
 
 // procRoot 为 true 表示守护程序以 root 运行（完整能力）；否则多半是以 shell 用户
 // 经 Shizuku 启动，只能读取状态和发广播，改防火墙 / hosts / 杀连接都做不了。

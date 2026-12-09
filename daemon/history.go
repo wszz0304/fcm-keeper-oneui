@@ -19,7 +19,8 @@ import (
 const histKeep = 48 * time.Hour
 
 // maxPushes 是 snapshot 输出的推送条数上限，也是 App 推送列表能展示的最大条数。
-const maxPushes = 1000
+// 超出部分由 prune 每小时从 history.jsonl 里剪掉，文件不会因为推送多而无限变长。
+const maxPushes = 800
 
 type HistRec struct {
 	K string  `json:"k"`
@@ -105,13 +106,29 @@ func (h *History) prune() {
 	}
 	h.lastPrune = time.Now()
 	keep := h.read(time.Now().Add(-histKeep).Unix())
+	// 推送按条数设上限：从新到旧数满 maxPushes 条，更早的推送一并丢掉；
+	// 采样 / 断开 / 放开仍只按 48 小时裁，图表要用。
+	drop := make([]bool, len(keep))
+	n := 0
+	for i := len(keep) - 1; i >= 0; i-- {
+		if keep[i].K != "p" {
+			continue
+		}
+		n++
+		if n > maxPushes {
+			drop[i] = true
+		}
+	}
 	tmp := h.path + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {
 		return
 	}
 	w := bufio.NewWriter(f)
-	for _, r := range keep {
+	for i, r := range keep {
+		if drop[i] {
+			continue
+		}
 		b, _ := json.Marshal(r)
 		w.Write(b)
 		w.WriteByte('\n')
@@ -163,7 +180,7 @@ func b2i(b bool) int64 {
 }
 
 // snapshot 输出 window 内的采样 / 断开 / 放开记录；推送单列，取整个保留期（48 小时）内
-// 最近的 maxPushes 条，供 App 的推送列表展示 1000 条。
+// 最近的 maxPushes 条，供 App 的推送列表展示 800 条。
 func (h *History) snapshot(window time.Duration) SnapHistory {
 	since := time.Now().Add(-window).Unix()
 	pushSince := time.Now().Add(-histKeep).Unix()
