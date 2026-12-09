@@ -118,6 +118,20 @@ object Hygiene {
         return Priv.exec(sb.toString(), 90).code == 0
     }
 
+    /** 反向操作：移出 Doze 白名单，并把后台 AppOps 恢复系统默认。 */
+    fun relax(pkg: String): Boolean = Priv.exec(
+        "dumpsys deviceidle whitelist -$pkg >/dev/null 2>&1; " +
+            "cmd appops set $pkg RUN_ANY_IN_BACKGROUND default >/dev/null 2>&1; true", 30
+    ).code == 0
+
+    /** 强行停止（等于设置里的「强行停止」）：会置 stopped=true，重启后广播才恢复投递。 */
+    fun forceStop(pkg: String): Boolean = Priv.exec("am force-stop $pkg", 20).code == 0
+
+    /** 从 launcher 入口启动一次，顺便清掉 stopped 标志。 */
+    fun launch(pkg: String): Boolean = Priv.exec(
+        "monkey -p $pkg -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1", 20
+    ).code == 0
+
     fun unwhitelist(pkg: String): Boolean =
         Priv.exec("dumpsys deviceidle whitelist -$pkg", 20).code == 0
 

@@ -24,13 +24,17 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import rikka.shizuku.Shizuku
@@ -158,6 +162,10 @@ class MainActivity : Activity() {
     }
 
     /** 文字链统一做成按钮样式：淡色圆角底 + 同色描边，比纯蓝字更像可点 */
+    /** 短提示，省掉到处写 Toast.makeText */
+    private fun toast(msg: String) =
+        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
+
     private fun linkChip(label: String, color: Int = 0, size: Float = 13f) = text(size, if (color == 0) pal.series else color, true).apply {
         val c = if (color == 0) pal.series else color
         text = label
@@ -1157,6 +1165,7 @@ class MainActivity : Activity() {
         title: String,
         subtitle: String? = null,
         checked: Boolean,
+        default: Boolean? = null,
         onChange: (Boolean) -> Unit
     ) {
         val sw = Switch(this).apply {
@@ -1170,6 +1179,15 @@ class MainActivity : Activity() {
             minimumHeight = px(56)
             isClickable = true
             setOnClickListener { sw.isChecked = !sw.isChecked }
+            if (default != null) setOnLongClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(title)
+                    .setMessage("恢复默认：${if (default) "开启" else "关闭"}")
+                    .setPositiveButton("恢复") { _, _ -> sw.isChecked = default }
+                    .setNegativeButton("取消", null)
+                    .styledShow()
+                true
+            }
         }
         row.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1194,8 +1212,11 @@ class MainActivity : Activity() {
         val summary = text(13f, pal.textPrimary, true)
         val foot = text(12f, pal.textSecondary)
         var keyword = ""
+        var scopeSel = 0     // 0 全部 / 1 用户应用 / 2 系统应用
+        var filter = ""      // "" 全部 / "battery" 电池未优化 / "bucket" 后台非活跃 / "notif" 通知关
         var state: Map<String, Hygiene.State> = emptyMap()
-        var reloadRef: () -> Unit = {}   // render 里要回调 reload，先留个空壳
+        var reloadRef: () -> Unit = {}   // 控件回调里要刷新，先留空壳
+        var renderRef: () -> Unit = {}
 
         val search = EditText(this).apply {
             hint = "搜索应用名或包名"
@@ -1207,31 +1228,115 @@ class MainActivity : Activity() {
             setPadding(px(14), px(9), px(14), px(9))
         }
 
+        // 系统 / 用户应用：下拉式切换
+        val scopeSpinner = Spinner(this, Spinner.MODE_DROPDOWN).apply {
+            adapter = object : ArrayAdapter<String>(
+                this@MainActivity, android.R.layout.simple_spinner_item,
+                listOf("全部应用", "用户应用", "系统应用")
+            ) {
+                override fun getView(pos: Int, cv: View?, parent: ViewGroup): View =
+                    (super.getView(pos, cv, parent) as TextView).apply {
+                        setTextColor(pal.textPrimary)
+                        textSize = 14f
+                    }
+
+                override fun getDropDownView(pos: Int, cv: View?, parent: ViewGroup): View =
+                    (super.getDropDownView(pos, cv, parent) as TextView).apply {
+                        setTextColor(pal.textPrimary)
+                        textSize = 14f
+                    }
+            }
+            background = rounded(pal.surface, 14).apply { setStroke(px(1), pal.grid) }
+            setPadding(px(6), 0, px(6), 0)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    scopeSel = pos
+                    renderRef()
+                }
+
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        }
+
+        // 状态筛选按钮：电池未优化 / 后台非活跃 / 通知关
+        val chipBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipBar)
+        }
+        val filterDefs = listOf(
+            "" to "全部状态", "battery" to "电池未优化",
+            "bucket" to "后台非活跃", "notif" to "通知关闭"
+        )
+
+        fun paintChips() {
+            chipBar.removeAllViews()
+            for ((key, label) in filterDefs) {
+                val on = filter == key
+                val chip = text(12f, if (on) Color.WHITE else pal.series, true).apply {
+                    text = label
+                    gravity = Gravity.CENTER
+                    setPadding(px(11), px(6), px(11), px(6))
+                    background = GradientDrawable().apply {
+                        cornerRadius = px(14).toFloat()
+                        if (on) setColor(pal.series) else setStroke(px(1), pal.series)
+                    }
+                    setOnClickListener {
+                        filter = if (on) "" else key
+                        paintChips()
+                        renderRef()
+                    }
+                }
+                chipBar.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) })
+            }
+        }
+
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(14), px(8), px(14), px(12))
             addView(summary)
+            addView(
+                LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(scopeSpinner, LinearLayout.LayoutParams(0, px(42), 1f))
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) }
+            )
             addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+            addView(chipScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
             addView(listBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
         }
         val content = ScrollView(this).apply { addView(inner) }
 
         fun render() {
             val kw = keyword.lowercase()
-            val shown = if (kw.isEmpty()) apps
-            else apps.filter { it.label.lowercase().contains(kw) || it.pkg.lowercase().contains(kw) }
+            var shown = apps
+            if (scopeSel == 1) shown = shown.filter { !it.system }
+            if (scopeSel == 2) shown = shown.filter { it.system }
+            if (kw.isNotEmpty()) shown = shown.filter {
+                it.label.lowercase().contains(kw) || it.pkg.lowercase().contains(kw)
+            }
+            if (filter.isNotEmpty()) shown = shown.filter { a ->
+                val s = state[a.pkg]
+                when (filter) {
+                    "battery" -> s != null && !s.whitelisted
+                    "bucket" -> s != null && s.bucket != 5 && s.bucket > 10
+                    "notif" -> s != null && s.notif == "ignore"
+                    else -> true
+                }
+            }
             listBox.removeAllViews()
             for (a in shown) listBox.addView(
                 appRow(a, state[a.pkg]) { reloadRef() },
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6) }
             )
             if (shown.isEmpty()) listBox.addView(text(13f, pal.textSecondary).apply {
-                text = "没有匹配「$keyword」的应用"
+                text = if (kw.isNotEmpty()) "没有匹配「$keyword」的应用" else "没有符合当前筛选条件的应用"
                 setPadding(px(4), px(12), px(4), px(12))
             })
             val ok = shown.count { state[it.pkg]?.whitelisted == true }
-            summary.text = if (kw.isEmpty()) "${apps.size} 个应用支持 FCM · $ok 个已加电池白名单"
-            else "匹配 ${shown.size} 个 · 其中 $ok 个已加白名单"
+            summary.text = if (scopeSel == 0) "全部 ${shown.size} 个 · 已加白名单 $ok 个"
+            else "${arrayOf("全部", "用户", "系统")[scopeSel]} ${shown.size} 个（共 ${apps.size} 个） · 已加白名单 $ok 个"
         }
 
         fun reload() {
@@ -1287,7 +1392,9 @@ class MainActivity : Activity() {
         if (keep) scope.launch {
             withContext(Dispatchers.IO) { Keeper.syncApps(apps.map { it.pkg }) }
         }
+        paintChips()
         reloadRef = ::reload
+        renderRef = ::render
         reload()
     }
 
@@ -1336,7 +1443,12 @@ class MainActivity : Activity() {
     }
 
     private fun appMenu(a: Hygiene.App, reload: () -> Unit) {
-        val items = arrayOf("加入电池白名单", "设为活跃分组", "允许后台运行", "打开通知设置", "应用信息")
+        val items = arrayOf(
+            "加入电池白名单", "设为活跃分组", "允许后台运行",
+            "强行停止", "启动应用",
+            "移出白名单 / 恢复后台默认",
+            "打开通知设置", "应用信息"
+        )
         AlertDialog.Builder(this)
             .setTitle(a.label)
             .setItems(items) { _, which ->
@@ -1351,14 +1463,30 @@ class MainActivity : Activity() {
                                 ).code == 0
                             }
                         }
-                        android.widget.Toast.makeText(
-                            this@MainActivity,
-                            if (ok) "已处理：${a.label}" else "失败，检查 root / Shizuku",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
+                        toast(if (ok) "已处理：${a.label}" else "失败，检查 root / Shizuku")
                         reload()
                     }
-                    3 -> openNotificationSettings(a.pkg)
+                    3 -> scope.launch {
+                        val ok = withContext(Dispatchers.IO) { Hygiene.forceStop(a.pkg) }
+                        val keep = prefs.getBoolean(MonitorService.KEY_APPS_KEEP, true)
+                        toast(
+                            if (!ok) "强行停止失败，检查 root / Shizuku"
+                            else if (keep) "已强行停止；自动维持开着，守护程序会在 30 分钟内把它复位"
+                            else "已强行停止：${a.label}"
+                        )
+                        reload()
+                    }
+                    4 -> scope.launch {
+                        val ok = withContext(Dispatchers.IO) { Hygiene.launch(a.pkg) }
+                        toast(if (ok) "已启动：${a.label}" else "没有可启动的界面，或权限不足")
+                        reload()
+                    }
+                    5 -> scope.launch {
+                        val ok = withContext(Dispatchers.IO) { Hygiene.relax(a.pkg) }
+                        toast(if (ok) "已移出白名单并恢复后台默认：${a.label}" else "失败，检查 root / Shizuku")
+                        reload()
+                    }
+                    6 -> openNotificationSettings(a.pkg)
                     else -> openAppInfo(a.pkg)
                 }
             }
@@ -1529,6 +1657,17 @@ class MainActivity : Activity() {
                     .setNegativeButton("取消", null)
                     .styledShow()
             }
+            settingsDivider(this)
+            settingsSwitchRow(
+                this, "显示包名与版本信息",
+                subtitle = "开启后在设置里多出一块信息：包名、版本号、守护进程版本、设备与系统",
+                checked = prefs.getBoolean(MonitorService.KEY_SHOW_BUILD, false),
+                default = false
+            ) { on ->
+                prefs.edit().putBoolean(MonitorService.KEY_SHOW_BUILD, on).apply()
+                settingsDlg?.dismiss()
+                showSettings()
+            }
         }
 
         settingsHeader(content, "运行")
@@ -1536,7 +1675,8 @@ class MainActivity : Activity() {
             settingsSwitchRow(
                 this, "自动启动守护进程",
                 subtitle = "取得 root 或 Shizuku 后自动拉起；主页点「停止」后本次开机内不再自动启动",
-                checked = prefs.getBoolean(MonitorService.KEY_AUTOSTART, true)
+                checked = prefs.getBoolean(MonitorService.KEY_AUTOSTART, true),
+                default = true
             ) { on -> prefs.edit().putBoolean(MonitorService.KEY_AUTOSTART, on).apply() }
             settingsDivider(this)
             val region = last?.optJSONObject("status")?.optString("region").orEmpty()
@@ -1556,10 +1696,25 @@ class MainActivity : Activity() {
             val ignored = runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
             settingsRow(
                 this, "本应用的电池优化",
-                subtitle = if (ignored) "已在白名单，Doze 时不会被掐掉" else "未加白名单，深度休眠时可能收不到监控通知",
+                subtitle = if (ignored) "已在白名单，Doze 时不会被掐掉；点一下可取消" else "未加白名单，深度休眠时可能收不到监控通知",
                 value = if (ignored) "已忽略" else "未设置",
-                arrow = !ignored
-            ) { requestIgnoreBattery() }
+                arrow = true
+            ) {
+                if (ignored) AlertDialog.Builder(this@MainActivity)
+                    .setTitle("本应用的电池优化")
+                    .setMessage("取消忽略后系统会在深度休眠时优先掐掉本应用，监控可能中断。")
+                    .setPositiveButton("取消忽略") { _, _ ->
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { Hygiene.unwhitelist(packageName) }
+                            toast(if (ok) "已移出电池白名单" else "失败，检查 root / Shizuku")
+                            settingsDlg?.dismiss()
+                            showSettings()
+                        }
+                    }
+                    .setNegativeButton("保持", null)
+                    .styledShow()
+                else requestIgnoreBattery()
+            }
             settingsDivider(this)
             val fcmCount = runCatching { Hygiene.scan(this@MainActivity).size }.getOrDefault(0)
             settingsRow(
@@ -1571,7 +1726,8 @@ class MainActivity : Activity() {
             settingsSwitchRow(
                 this, "自动维持电池白名单",
                 subtitle = "守护程序每轮按清单复检，被三星降级就再改回来；关掉后只留一次性优化",
-                checked = prefs.getBoolean(MonitorService.KEY_APPS_KEEP, true)
+                checked = prefs.getBoolean(MonitorService.KEY_APPS_KEEP, true),
+                default = true
             ) { on ->
                 prefs.edit().putBoolean(MonitorService.KEY_APPS_KEEP, on).apply()
                 scope.launch {
@@ -1603,6 +1759,38 @@ class MainActivity : Activity() {
             }
         }
 
+        if (prefs.getBoolean(MonitorService.KEY_SHOW_BUILD, false)) {
+            val code = runCatching {
+                packageManager.getPackageInfo(packageName, 0).let {
+                    if (android.os.Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong()
+                }
+            }.getOrDefault(0L)
+            settingsHeader(content, "信息")
+            settingsGroup(content).apply {
+                settingsRow(this, "包名", value = packageName)
+                settingsDivider(this)
+                settingsRow(this, "版本", value = "$appVer（$code）")
+                settingsDivider(this)
+                settingsRow(this, "守护进程", value = daemonVer)
+                settingsDivider(this)
+                settingsRow(
+                    this, "设备",
+                    value = "${Build.MANUFACTURER} ${Build.MODEL}"
+                )
+                settingsDivider(this)
+                settingsRow(
+                    this, "系统",
+                    value = "Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）"
+                )
+                settingsDivider(this)
+                settingsRow(
+                    this, "提权通道",
+                    subtitle = if (Priv.effectiveRoot()) "当前通道具备 root 能力" else "当前通道为 shell 身份",
+                    value = Priv.resolve().label
+                )
+            }
+        }
+
         settingsHeader(content, "关于")
         settingsGroup(content).apply {
             settingsRow(
@@ -1610,6 +1798,34 @@ class MainActivity : Activity() {
                 subtitle = "项目说明、致谢与开发者",
                 value = "版本 $appVer", arrow = true
             ) { showAboutSheet() }
+            settingsDivider(this)
+            settingsRow(
+                this, "恢复默认设置",
+                subtitle = "主题跟随系统、自动启动开、自动维持开、提权自动、隐藏版本信息",
+                value = "重置", arrow = true
+            ) {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("恢复默认设置")
+                    .setMessage("会把上面所有选项改回默认值，不会卸载或停止守护进程。")
+                    .setPositiveButton("恢复") { _, _ ->
+                        prefs.edit()
+                            .putString(MonitorService.KEY_THEME, MonitorService.THEME_SYSTEM)
+                            .putBoolean(MonitorService.KEY_AUTOSTART, true)
+                            .putBoolean(MonitorService.KEY_APPS_KEEP, true)
+                            .putBoolean(MonitorService.KEY_SHOW_BUILD, false)
+                            .putString(MonitorService.KEY_PRIV, MonitorService.PRIV_AUTO)
+                            .apply()
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                Keeper.syncApps(Hygiene.scan(this@MainActivity).map { it.pkg })
+                            }
+                            settingsDlg?.dismiss()
+                            recreate()
+                        }
+                    }
+                    .setNegativeButton("取消", null)
+                    .styledShow()
+            }
         }
 
         settingsDlg = AlertDialog.Builder(this).setTitle("设置")

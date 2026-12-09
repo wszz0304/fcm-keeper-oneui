@@ -19,8 +19,8 @@ android {
         applicationId = "com.gao.fcmmonitor"
         minSdk = 29
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.6.1"
+        versionCode = 16
+        versionName = "0.7.0"
     }
     signingConfigs {
         if (hasKeystore) {

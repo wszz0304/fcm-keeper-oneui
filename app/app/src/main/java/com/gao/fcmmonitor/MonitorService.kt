@@ -104,6 +104,7 @@ class MonitorService : Service() {
         // 提权方式：auto 默认（root 优先），可手动指定 root / Shizuku
         const val KEY_PRIV = "priv_mode"
         const val KEY_APPS_KEEP = "apps_keep"
+        const val KEY_SHOW_BUILD = "show_build"
         const val PRIV_AUTO = "auto"
         const val PRIV_ROOT = "root"
         const val PRIV_SHIZUKU = "shizuku"
