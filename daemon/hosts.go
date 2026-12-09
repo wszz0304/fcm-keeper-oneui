@@ -215,6 +215,9 @@ func mountedByUs(ourPath string) bool {
 
 // applyHosts 原地改写我们的 hosts 文件（保持 inode 不变，已有的 bind mount 立即生效），必要时首次挂载。
 func applyHosts(dir string, ips []string) error {
+	if !procRoot {
+		return fmt.Errorf("Shizuku（shell）模式无法改 hosts，需要 root")
+	}
 	ours := dir + "/hosts"
 	var base string
 	if b, err := os.ReadFile(ours); err == nil {

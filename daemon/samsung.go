@@ -86,6 +86,9 @@ func (sh *Shell) samsungGms() (SamsungGms, error) {
 
 // uidCanConnect 以指定 uid 身份连一个国内地址，判断该 uid 是否被防火墙拦截。
 func uidCanConnect(uid int) bool {
+	if !procRoot {
+		return true // 没有 root 无法切换 uid 探测，按“未被拦”处理，避免误报
+	}
 	_, err := run("/system/bin/su", strconv.Itoa(uid), "-c",
 		"/system/bin/toybox nc -w 3 -z "+probeAddr+" "+probePort)
 	return err == nil
@@ -93,6 +96,9 @@ func uidCanConnect(uid int) bool {
 
 // allowUid 以 system uid 调 binder，把 uid 的 Wi-Fi 和移动数据联网都放开。
 func allowUid(uid int) error {
+	if !procRoot {
+		return fmt.Errorf("需要 root")
+	}
 	for _, tx := range []int{txFirewallWifi, txFirewallMobile} {
 		cmd := fmt.Sprintf("/system/bin/service call network_management %d i32 %d i32 1", tx, uid)
 		out, err := run("/system/bin/su", "1000", "-c", cmd)
@@ -122,6 +128,9 @@ func (k *Keeper) fixSamsung() bool {
 		return false
 	}
 	k.st.SamsungLimit, k.st.SamsungCharging = sa.Limit, sa.Charging
+	if !procRoot {
+		return false // shell 模式只能看到限制状态，放开需要 system uid
+	}
 	if !sa.Limit || sa.GmsUid == 0 {
 		return false
 	}

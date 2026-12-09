@@ -3,42 +3,37 @@ package com.gao.fcmmonitor
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.TimeUnit
 
-/** 与手机上的 fcm-keeper 守护程序交互；所有调用都会阻塞，必须在后台线程执行。 */
+/**
+ * 与手机上的 fcm-keeper 守护程序交互；所有调用都会阻塞，必须在后台线程执行。
+ *
+ * 提权方式由 [Priv] 决定：优先 root，其次 Shizuku。两种模式的数据目录不同——
+ * root 用 /data/adb/fcm-keeper（持久、不进 GC），Shizuku 用 shell 可写的 /data/local/tmp/fcm-keeper。
+ */
 object Keeper {
-    private const val DIR = "/data/adb/fcm-keeper"
-    private const val BIN = "$DIR/fcm-keeper-run"
+    private const val DIR_ROOT = "/data/adb/fcm-keeper"
+    private const val DIR_SHELL = "/data/local/tmp/fcm-keeper"
 
     data class Result(val code: Int, val out: String)
 
-    // 应用进程的 PATH 里不一定有 su（KernelSU 的 su 在 /data/adb/ksu/bin），逐个探测；-M 让
-    // 命令在全局挂载命名空间执行，守护进程改 hosts 才能对所有 App 生效
-    private val suPaths = listOf(
-        "/system/bin/su", "/data/adb/ksu/bin/su", "/debug_ramdisk/su", "/system/xbin/su", "su"
-    )
-    private fun suPath(): String = suPaths.firstOrNull { File(it).exists() } ?: "su"
+    fun mode(): Priv.Mode = Priv.resolve()
 
-    private fun su(cmd: String, timeoutSec: Long = 40): Result = try {
-        val p = ProcessBuilder(suPath(), "-M", "-c", cmd).redirectErrorStream(true).start()
-        val out = StringBuilder()
-        val reader = Thread { out.append(p.inputStream.bufferedReader().readText()) }.apply { start() }
-        if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) {
-            p.destroyForcibly()
-            Result(-2, "超时")
-        } else {
-            reader.join(2000)
-            Result(p.exitValue(), out.toString().trim())
-        }
-    } catch (e: Exception) {
-        Result(-1, e.message ?: "无法执行 su")
-    }
+    /** 目录按实际身份选：Shizuku 也可能给到 root，这时照样用 /data/adb。 */
+    fun dataDir(): String = if (Priv.effectiveRoot()) DIR_ROOT else DIR_SHELL
 
-    fun hasRoot(): Boolean = su("id -u", 10).let { it.code == 0 && it.out.lines().lastOrNull() == "0" }
+    private fun bin() = dataDir() + "/fcm-keeper-run"
 
-    /** 返回监控快照；root 不可用或守护程序未安装时返回 null 和原因。 */
+    /** 用环境变量把数据目录传给二进制，免得每个子命令都拼参数 */
+    private fun call(sub: String, timeout: Long = 40): Result = Priv.exec(
+        "FCM_KEEPER_DIR=${dataDir()} ${bin()} $sub", timeout
+    ).let { Result(it.code, it.text) }
+
+    fun hasRoot(): Boolean = Priv.hasRoot()
+
+    /** 返回监控快照；没有提权或守护程序未安装时返回 null 和原因。 */
     fun snapshot(): Pair<JSONObject?, String> {
-        val r = su("$BIN snapshot")
+        if (mode() == Priv.Mode.NONE) return null to "未取得 root，也没有 Shizuku 授权"
+        val r = call("snapshot")
         if (r.code != 0) return null to r.out.ifEmpty { "退出码 ${r.code}" }
         val line = r.out.lines().lastOrNull { it.startsWith("{") } ?: return null to "输出不是 JSON"
         return try { JSONObject(line) to "" } catch (e: Exception) { null to "JSON 解析失败" }
@@ -47,12 +42,16 @@ object Keeper {
     private val ASSETS = listOf("fcm-keeper", "start.sh", "stop.sh")
 
     /**
-     * 把 APK 内置的守护程序释放到 /data/adb/fcm-keeper 并启动。
-     * 运行中的版本与内置版本不同时，先停止再替换（App 升级即守护程序升级）。
+     * 把 APK 内置的守护程序释放到数据目录并启动。
+     * root 模式放私有目录（root 能读）；Shizuku 是 shell 用户，只能读外部私有目录，
+     * 由 shell 自己 cp 到 /data/local/tmp。运行版本与内置版本不同时先停再换。
      */
     fun start(ctx: Context): Result {
-        val stage = File(ctx.filesDir, "bin").apply { mkdirs() }
+        val useShizuku = !Priv.effectiveRoot()
+        val stage = (if (useShizuku) ctx.getExternalFilesDir("bin") else File(ctx.filesDir, "bin"))
+            ?: File(ctx.filesDir, "bin")
         try {
+            stage.mkdirs()
             for (name in ASSETS) {
                 ctx.assets.open(name).use { input ->
                     File(stage, name).outputStream().use { input.copyTo(it) }
@@ -62,21 +61,32 @@ object Keeper {
             return Result(-1, "释放内置守护程序失败：${e.message}")
         }
         val src = stage.absolutePath
+        val d = dataDir()
         val script = """
             set -e
-            mkdir -p $DIR
-            cp $src/start.sh $src/stop.sh $DIR/ && chmod 755 $DIR/start.sh $DIR/stop.sh
-            if ! cmp -s $src/fcm-keeper $BIN; then
-              sh $DIR/stop.sh >/dev/null 2>&1 || true
-              cp $src/fcm-keeper $BIN.new && chmod 755 $BIN.new && mv -f $BIN.new $BIN
-              echo "已更新守护程序 ${'$'}($BIN version)"
+            D=$d
+            SRC=$src
+            mkdir -p ${'$'}D
+            cp ${'$'}SRC/start.sh ${'$'}SRC/stop.sh ${'$'}D/ && chmod 755 ${'$'}D/start.sh ${'$'}D/stop.sh
+            if ! cmp -s ${'$'}SRC/fcm-keeper ${'$'}D/fcm-keeper-run; then
+              sh ${'$'}D/stop.sh ${'$'}D >/dev/null 2>&1 || true
+              cp ${'$'}SRC/fcm-keeper ${'$'}D/fcm-keeper-run.new && chmod 755 ${'$'}D/fcm-keeper-run.new \
+                && mv -f ${'$'}D/fcm-keeper-run.new ${'$'}D/fcm-keeper-run
+              echo "已更新守护程序 ${'$'}(${'$'}D/fcm-keeper-run version)"
             fi
-            sh $DIR/start.sh
+            sh ${'$'}D/start.sh ${'$'}D
         """.trimIndent()
-        return su(script, 60)
+        return Priv.exec(script, 60).let { Result(it.code, it.text) }
     }
 
-    fun stop(): Result = su("sh $DIR/stop.sh")
-    fun checkNow(): Result = su("$BIN samsung fix; $BIN fw-ensure", 60)
-    fun log(lines: Int = 200): String = su("tail -n $lines $DIR/events.log").out
+    fun stop(): Result = Priv.exec("sh ${dataDir()}/stop.sh ${dataDir()}")
+        .let { Result(it.code, it.text) }
+
+    fun checkNow(): Result = Priv.exec(
+        "FCM_KEEPER_DIR=${dataDir()} ${bin()} samsung fix; " +
+            "FCM_KEEPER_DIR=${dataDir()} ${bin()} fw-ensure", 60
+    ).let { Result(it.code, it.text) }
+
+    fun log(lines: Int = 200): String = Priv.exec("tail -n $lines ${dataDir()}/events.log")
+        .text
 }

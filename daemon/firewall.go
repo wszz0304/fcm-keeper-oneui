@@ -29,6 +29,9 @@ func fwArgs(op string, rule []string) []string {
 
 // ensureFirewall 检查放行规则是否都在，缺的补上；返回补上的条数，链不存在时返回 -1。
 func ensureFirewall() (int, error) {
+	if !procRoot {
+		return 0, nil // Shizuku（shell）模式没有 CAP_NET_ADMIN，改不了 iptables
+	}
 	added := 0
 	for _, bin := range []string{"/system/bin/iptables", "/system/bin/ip6tables"} {
 		if _, err := run(bin, "-w", "-S", fwChain); err != nil {
@@ -49,6 +52,9 @@ func ensureFirewall() (int, error) {
 
 // clearFirewall 删除我们加的全部放行规则（可能重复插入过，删到删不动为止）。
 func clearFirewall() int {
+	if !procRoot {
+		return 0
+	}
 	n := 0
 	for _, bin := range []string{"/system/bin/iptables", "/system/bin/ip6tables"} {
 		for _, r := range fwRules {

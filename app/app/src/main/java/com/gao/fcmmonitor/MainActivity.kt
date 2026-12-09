@@ -29,6 +29,7 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import rikka.shizuku.Shizuku
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,6 +80,22 @@ class MainActivity : Activity() {
     // 悬浮导航：下滑时收起，上滑时出现
     private lateinit var navBar: LinearLayout
     private var settingsDlg: AlertDialog? = null
+
+    private val shizukuListener = Shizuku.OnRequestPermissionResultListener { code, grant ->
+        if (code == Priv.SHIZUKU_REQ) {
+            Priv.reset()
+            runOnUiThread {
+                if (grant == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    settingsDlg?.dismiss()
+                    recreate()
+                } else {
+                    android.widget.Toast.makeText(
+                        this@MainActivity, "Shizuku 授权被拒绝", android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
     private var navHidden = false
     private var lastScrollY = 0
 
@@ -346,6 +363,9 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         MonitorService.ensureRunning(this)
+        if (Priv.shizukuRunning()) {
+            runCatching { Shizuku.addRequestPermissionResultListener(shizukuListener) }
+        }
         render(null, "正在读取…")
     }
 
@@ -366,6 +386,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        runCatching { Shizuku.removeRequestPermissionResultListener(shizukuListener) }
         scope.cancel()
         super.onDestroy()
     }
@@ -380,7 +401,8 @@ class MainActivity : Activity() {
         badge.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pal.level(sum.level)) }
         badge.text = when (sum.level) { Level.OK -> "✓"; Level.WARN -> "!"; Level.BAD -> "✕" }
         title.text = sum.title
-        detail.text = sum.detail
+        val pm = Priv.mode
+        detail.text = if (pm == Priv.Mode.NONE) sum.detail else "${sum.detail} · ${pm.label}"
         if (s == null) {
             detail.text = "${sum.detail}\n请确认已取得 root，并在 KernelSU 里给「FCM 监控」授权"
             return
@@ -834,7 +856,47 @@ class MainActivity : Activity() {
             setPadding(px(12), px(6), px(12), px(8))
         }
 
-        settingsHeader(content, "外观", first = true)
+        settingsHeader(content, "权限", first = true)
+        settingsGroup(content).apply {
+            val now = Priv.resolve()
+            val shRun = Priv.shizukuRunning()
+            val shGranted = Priv.shizukuGranted()
+            settingsRow(
+                this, "当前授权",
+                subtitle = if (now == Priv.Mode.ROOT) "root 可用，完整功能（防火墙 / hosts / 杀连接）"
+                else if (now == Priv.Mode.SHIZUKU) "Shizuku 模式：只能监控与重连，改防火墙 / hosts 需要 root"
+                else "未取得 root，也没有 Shizuku 授权",
+                value = now.label
+            )
+            settingsDivider(this)
+            if (!shRun) {
+                settingsRow(this, "Shizuku", subtitle = "未检测到 Shizuku 服务，可先安装并启动 Shizuku", value = "不可用")
+            } else if (!shGranted) {
+                settingsRow(this, "申请 Shizuku 授权", subtitle = "没有 root 时用它降级运行", arrow = true) {
+                    val msg = Priv.requestShizuku()
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        msg.ifEmpty { "已提交给 Shizuku，请在弹出的窗口里允许" },
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } else {
+                settingsRow(
+                    this, "Shizuku", subtitle = "已授权；两种都可用时优先走 root", value = "已连接", arrow = true
+                ) {
+                    Thread {
+                        val r = Priv.shizukuSelfCheck()
+                        runOnUiThread {
+                            android.widget.Toast.makeText(
+                                this@MainActivity, r, android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }.start()
+                }
+            }
+        }
+
+        settingsHeader(content, "外观")
         settingsGroup(content).apply {
             settingsRow(
                 this, "主题",
@@ -866,11 +928,11 @@ class MainActivity : Activity() {
         settingsGroup(content).apply {
             settingsSwitchRow(
                 this, "自动启动守护进程",
-                subtitle = "拿到 root 后自动拉起；主页点「停止」后本次开机内不再自动启动",
+                subtitle = "取得 root 或 Shizuku 后自动拉起；主页点「停止」后本次开机内不再自动启动",
                 checked = prefs.getBoolean(MonitorService.KEY_AUTOSTART, true)
             ) { on -> prefs.edit().putBoolean(MonitorService.KEY_AUTOSTART, on).apply() }
             settingsDivider(this)
-            settingsRow(this, "守护进程", subtitle = "root 常驻，每 3 分钟检查一次 GCM 状态", value = daemonVer)
+            settingsRow(this, "守护进程", subtitle = "受 root / Shizuku 托管常驻，每 3 分钟检查一次 GCM 状态", value = daemonVer)
         }
 
         settingsHeader(content, "关于")

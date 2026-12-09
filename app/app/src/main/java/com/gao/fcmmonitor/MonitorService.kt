@@ -59,7 +59,8 @@ class MonitorService : Service() {
                 val stoppedByUser = prefs.getBoolean(KEY_USER_STOPPED, false)
                 // 首次拿到 root 时无条件走一次安装：内置版本与运行版本不同会自动替换（App 升级即守护程序升级）
                 val needInstall = !installedThisRun || snap?.optBoolean("daemon_running") != true
-                if (auto && !stoppedByUser && needInstall && Keeper.hasRoot()) {
+                // root 或 Shizuku 任一可用就自动拉起（root 优先）
+                if (auto && !stoppedByUser && needInstall && Priv.resolve() != Priv.Mode.NONE) {
                     installedThisRun = true
                     Keeper.start(this@MonitorService)
                     delay(3000)

@@ -155,7 +155,11 @@ func snapshot(cfg Config) Snapshot {
 			s.Samsung.GmsCanConn = uidCanConnect(sa.GmsUid)
 		}
 	}
-	s.FwRules = countFwRules()
+	if procRoot {
+		s.FwRules = countFwRules()
+	} else {
+		s.FwRules = -1
+	}
 	s.History = (&History{path: cfg.Dir + "/history.jsonl"}).snapshot(24 * time.Hour)
 	return s
 }

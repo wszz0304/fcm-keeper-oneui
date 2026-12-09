@@ -11,7 +11,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const version = "0.6.0"
+const version = "0.7.0"
+
+// procRoot 为 true 表示守护程序以 root 运行（完整能力）；否则多半是以 shell 用户
+// 经 Shizuku 启动，只能读取状态和发广播，改防火墙 / hosts / 杀连接都做不了。
+var procRoot = os.Geteuid() == 0
 
 type Config struct {
 	Interval      time.Duration // 检查周期
@@ -59,6 +63,8 @@ type Status struct {
 	SamsungCharging bool      `json:"samsung_charging"`
 	SamsungUnblocks int       `json:"samsung_unblocks"`
 	HostsIPs        []string  `json:"hosts_ips,omitempty"`
+	Mode            string    `json:"mode"`
+	CanFix          bool      `json:"can_fix"`
 }
 
 type Keeper struct {
@@ -121,11 +127,13 @@ func (k *Keeper) waitFor(since time.Time, timeout time.Duration, pred func(strin
 // cycle 是一次完整检查：近期有数据→跳过；否则发心跳，没有 Ack 就判定假在线并强制重连。
 func (k *Keeper) cycle() {
 	k.st.Checks++
-	if n, err := ensureFirewall(); err != nil {
-		k.log("ERROR 放行规则写入失败：%v", err)
-	} else if n > 0 {
-		k.st.FirewallFixes += n
-		k.log("补上三星防火墙放行规则 %d 条", n)
+	if procRoot {
+		if n, err := ensureFirewall(); err != nil {
+			k.log("ERROR 放行规则写入失败：%v", err)
+		} else if n > 0 {
+			k.st.FirewallFixes += n
+			k.log("补上三星防火墙放行规则 %d 条", n)
+		}
 	}
 	k.fixSamsung()
 	g, err := k.sh.dump()
@@ -293,6 +301,8 @@ func daemon(cfg Config) error {
 	k := &Keeper{cfg: cfg, sh: &Shell{loc: localZone()}, drops: map[string][]time.Time{}}
 	k.logf, _ = os.OpenFile(cfg.Dir+"/events.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	k.st.Version = version
+	k.st.Mode = modeName()
+	k.st.CanFix = procRoot
 	k.hist = openHistory(cfg.Dir)
 	if b, err := os.ReadFile(cfg.Dir + "/hosts"); err == nil && mountedByUs(cfg.Dir+"/hosts") {
 		for _, l := range strings.Split(string(b), "\n") {
@@ -306,7 +316,7 @@ func daemon(cfg Config) error {
 		return err
 	}
 	k.st.Wakeable = wt.Wakeable
-	k.log("启动 v%s pid=%d 周期=%s 唤醒定时器=%v", version, os.Getpid(), cfg.Interval, wt.Wakeable)
+	k.log("启动 v%s pid=%d 模式=%s 周期=%s 唤醒定时器=%v", version, os.Getpid(), k.st.Mode, cfg.Interval, wt.Wakeable)
 	lastZone := time.Now()
 	for {
 		acquireWakeLock(90 * time.Second)
@@ -327,11 +337,35 @@ func daemon(cfg Config) error {
 	}
 }
 
+// modeName 返回当前运行模式，写进状态供 App 显示。
+func modeName() string {
+	if procRoot {
+		return "root"
+	}
+	return "shell"
+}
+
 func main() {
 	cfg := defaultConfig()
+	// 允许 `-dir=/data/local/tmp/fcm-keeper` 或环境变量，Shizuku（shell 用户）模式用它换数据目录
+	if d := os.Getenv("FCM_KEEPER_DIR"); d != "" {
+		cfg.Dir = d
+	}
+	for _, a := range os.Args {
+		if strings.HasPrefix(a, "-dir=") {
+			cfg.Dir = strings.TrimPrefix(a, "-dir=")
+		}
+		if strings.HasPrefix(a, "--dir=") {
+			cfg.Dir = strings.TrimPrefix(a, "--dir=")
+		}
+	}
 	cmd := "daemon"
-	if len(os.Args) > 1 {
-		cmd = os.Args[1]
+	for _, a := range os.Args[1:] {
+		if strings.HasPrefix(a, "-dir=") || strings.HasPrefix(a, "--dir=") {
+			continue
+		}
+		cmd = a
+		break
 	}
 	var err error
 	switch cmd {
@@ -339,6 +373,8 @@ func main() {
 		err = daemon(cfg)
 	case "once":
 		k := &Keeper{cfg: cfg, sh: &Shell{loc: localZone()}, drops: map[string][]time.Time{}}
+		k.st.Version, k.st.Mode, k.st.CanFix = version, modeName(), procRoot
+		k.hist = openHistory(cfg.Dir)
 		k.cycle()
 		b, _ := json.MarshalIndent(k.st, "", "  ")
 		fmt.Println(string(b))

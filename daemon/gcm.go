@@ -131,6 +131,9 @@ func (sh *Shell) broadcast(action string) error {
 
 // killConn 用 ss -K 销毁 GMS 当前的 MCS 连接；ip/port 为空时按 5228 端口兜底。返回被销毁的连接数。
 func (sh *Shell) killConn(ip string, port int) int {
+	if !procRoot {
+		return 0 // ss -K 需要 CAP_NET_ADMIN
+	}
 	var filters [][]string
 	if ip != "" && port > 0 {
 		p := fmt.Sprintf(":%d", port)

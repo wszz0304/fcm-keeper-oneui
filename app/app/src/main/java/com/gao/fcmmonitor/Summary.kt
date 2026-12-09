@@ -13,6 +13,29 @@ fun dur(sec: Long): String = when {
     else -> "${sec / 3600}小时${(sec % 3600) / 60}分"
 }
 
+/**
+ * 本次连接从什么时候开始。dumpsys 的事件里常有 Connected 记录，取不到时
+ * 退回按 history 采样找最后一段连续在线的起点，这样守护进程重启也不会丢。
+ */
+private fun connectedSince(s: JSONObject): Long {
+    val g = s.optJSONObject("gcm") ?: return 0
+    val direct = g.optLong("connected_at")
+    if (direct > 0) return direct
+    val samples = s.optJSONObject("history")?.optJSONArray("samples") ?: return 0
+    var start = 0L
+    var prevT = 0L
+    for (i in samples.length() - 1 downTo 0) {
+        val a = samples.optJSONArray(i) ?: continue
+        if (a.optLong(1) == 0L) break
+        val t = a.optLong(0)
+        if (t <= 0) break
+        if (prevT > 0 && prevT - t > 600) break
+        start = t
+        prevT = t
+    }
+    return start
+}
+
 /** 把快照归纳成一句话状态：红 = 没连上或守护进程没运行，黄 = 有延迟或三星拦截未解除。 */
 fun summarize(s: JSONObject?, err: String): Summary {
     if (s == null) return Summary(Level.BAD, "无法读取状态", err)
@@ -20,7 +43,8 @@ fun summarize(s: JSONObject?, err: String): Summary {
     val g = s.optJSONObject("gcm") ?: JSONObject()
     val sam = s.optJSONObject("samsung") ?: JSONObject()
     val pushes = s.optJSONArray("pushes")
-    val connFor = if (g.optLong("connected_at") > 0) dur(now - g.optLong("connected_at")) else "-"
+    val since = connectedSince(s)
+    val connFor = if (since > 0) dur(now - since) else "-"
     val route = if (g.optBoolean("vpn")) "代理" else "直连"
     var maxRecent = 0.0
     if (pushes != null) for (i in maxOf(0, pushes.length() - 5) until pushes.length()) {
