@@ -58,6 +58,13 @@ class MainActivity : Activity() {
     private lateinit var timeline: TimelineChart
     private lateinit var timelinePick: TextView
     private lateinit var recent: LinearLayout
+    private lateinit var recentHeader: TextView
+
+    // 推送列表：全部推送按 20 条一组折叠，展开状态在同一次运行内保留
+    private var recentData: List<PushPt> = emptyList()
+    private val expandedGroups = HashSet<Int>()
+    private var recentInited = false
+    private var recentSig: Pair<Int, Long>? = null
 
     private val nameCache = HashMap<String, Pair<String, Drawable?>>()
 
@@ -204,26 +211,36 @@ class MainActivity : Activity() {
 
         // ── 最近推送 ──
         val rc = card(root)
-        header(rc, "最近推送")
+        recentHeader = header(rc, "最近推送")
         recent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         rc.addView(recent)
 
-        // ── 底部入口 ──
-        root.addView(LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            for ((label, fn) in listOf<Pair<String, () -> Unit>>(
-                "详情" to ::showDetails, "日志" to ::showLog, "设置" to ::showSettings, "关于" to ::showAbout
-            )) addView(text(15f, pal.series, true).apply {
-                text = label; gravity = Gravity.CENTER
-                setPadding(px(16), px(14), px(16), px(6))
-                setOnClickListener { fn() }
-            })
-        })
-
-        setContentView(ScrollView(this).apply {
+        // ── 悬浮底部导航 ──
+        val scroll = ScrollView(this).apply {
             setBackgroundColor(pal.page)
+            clipToPadding = false
+            setPadding(0, 0, 0, px(94))
             addView(root)
+        }
+        val shell = FrameLayout(this).apply { setBackgroundColor(pal.page) }
+        shell.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(pal.surface, 26)
+            elevation = px(12).toFloat()
+            setPadding(px(6), px(6), px(6), px(6))
+        }
+        for ((label, fn) in listOf<Pair<String, () -> Unit>>(
+            "详情" to ::showDetails, "日志" to ::showLog, "设置" to ::showSettings, "关于" to ::showAbout
+        )) nav.addView(text(14f, pal.textPrimary, true).apply {
+            text = label; gravity = Gravity.CENTER
+            setPadding(0, px(11), 0, px(11))
+            setOnClickListener { fn() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        shell.addView(nav, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            leftMargin = px(14); rightMargin = px(14); bottomMargin = px(16)
         })
+        setContentView(shell)
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -321,29 +338,77 @@ class MainActivity : Activity() {
             timelinePick.text = "点按或左右拖动时间带查看当时的状态（已记录 ${dur(now - samples.first().t)}）"
         }
 
+        renderRecent(pushes)
+    }
+
+    /** 最近推送：保留最近 1000 条，每 20 条一组折叠，点组头展开或收起。 */
+    private fun renderRecent(all: List<PushPt>) {
+        val list = all.takeLast(PUSH_LIMIT).reversed()
+        if (!recentInited) {
+            expandedGroups.add(0)
+            recentInited = true
+        }
+        recentHeader.text = if (list.isEmpty()) "暂无" else
+            "共 ${all.size} 条" + if (all.size > PUSH_LIMIT) "（显示最近 $PUSH_LIMIT）" else ""
+        val sig = list.size to (list.firstOrNull()?.t ?: 0L)
+        if (sig == recentSig && recent.childCount > 0) return
+        recentSig = sig
+        recentData = list
+        rebuildRecent()
+    }
+
+    private fun rebuildRecent() {
         recent.removeAllViews()
-        val rows = pushes.takeLast(5).reversed()
-        if (rows.isEmpty()) recent.addView(text(13f, pal.textSecondary).apply { text = "暂无" })
-        for (p in rows) {
-            val (name, icon) = appInfo(p.pkg)
-            val late = p.delay > 60 || p.dropped
+        if (recentData.isEmpty()) {
+            recent.addView(text(13f, pal.textSecondary).apply { text = "暂无" })
+            return
+        }
+        val groups = recentData.chunked(GROUP_SIZE)
+        groups.forEachIndexed { gi, g ->
+            val open = expandedGroups.contains(gi)
             recent.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, px(6), 0, px(6))
-                addView(ImageView(this@MainActivity).apply { setImageDrawable(icon) },
-                    LinearLayout.LayoutParams(px(28), px(28)).apply { marginEnd = px(12) })
-                addView(text(15f, pal.textPrimary).apply { text = name; isSingleLine = true },
-                    LinearLayout.LayoutParams(0, -2, 1f))
-                addView(text(13f, pal.textSecondary).apply { text = hm(p.t) },
-                    LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(12) })
-                if (late) addView(View(this@MainActivity).apply {
-                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pal.critical) }
-                }, LinearLayout.LayoutParams(px(8), px(8)).apply { marginEnd = px(6) })
-                addView(text(14f, pal.textPrimary, late).apply {
-                    text = if (p.dropped) "被丢弃" else if (p.delay < 1) "${p.delay}秒" else "${p.delay.toInt()}秒"
-                    gravity = Gravity.END
-                    minWidth = px(48)
+                setPadding(0, px(10), 0, px(10))
+                isClickable = true
+                setOnClickListener {
+                    if (!expandedGroups.add(gi)) expandedGroups.remove(gi)
+                    rebuildRecent()
+                }
+                addView(text(14f, pal.textPrimary, true).apply {
+                    text = "最近 ${gi * GROUP_SIZE + 1}–${gi * GROUP_SIZE + g.size} 条"
                 })
+                addView(text(12f, pal.textSecondary).apply {
+                    text = "${hm(g.last().t)} – ${hm(g.first().t)}"
+                    setPadding(px(10), 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(text(13f, pal.series, true).apply { text = if (open) "收起 ▴" else "展开 ▾" })
+            })
+            if (open) for (p in g) recent.addView(pushRow(p))
+            if (gi < groups.size - 1) recent.addView(View(this).apply { setBackgroundColor(pal.grid) },
+                LinearLayout.LayoutParams(-1, px(1)))
+        }
+    }
+
+    private fun pushRow(p: PushPt): View {
+        val (name, icon) = appInfo(p.pkg)
+        val late = p.delay > 60 || p.dropped
+        return LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, px(6), 0, px(6))
+            addView(ImageView(this@MainActivity).apply { setImageDrawable(icon) },
+                LinearLayout.LayoutParams(px(28), px(28)).apply { marginEnd = px(12) })
+            addView(text(15f, pal.textPrimary).apply { text = name; isSingleLine = true },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(text(13f, pal.textSecondary).apply { text = hm(p.t) },
+                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(12) })
+            if (late) addView(View(this@MainActivity).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pal.critical) }
+            }, LinearLayout.LayoutParams(px(8), px(8)).apply { marginEnd = px(6) })
+            addView(text(14f, pal.textPrimary, late).apply {
+                text = if (p.dropped) "被丢弃" else if (p.delay < 1) "${p.delay}秒" else "${p.delay.toInt()}秒"
+                gravity = Gravity.END
+                minWidth = px(48)
             })
         }
     }
@@ -449,7 +514,7 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply {
                 textSize = 14f; setTextIsSelectable(true)
                 setPadding(0, px(16), 0, px(8))
-                text = "项目开发：Sl11p <renzhengfei@msn.com>"
+                text = "项目开发：Sl11p <renzhengfei@msn.com>\n功能改动：XqFeng"
             })
         }
         AlertDialog.Builder(this).setTitle("关于").setView(ScrollView(this).apply { addView(box) })
@@ -481,6 +546,9 @@ class MainActivity : Activity() {
     private fun onCheckNow() = runAction("立即检查") { Keeper.checkNow() }
 
     companion object {
+        private const val PUSH_LIMIT = 1000
+        private const val GROUP_SIZE = 20
+
         private const val ABOUT = "让国行三星手机在不开代理的情况下也能及时收到 Google 推送（FCM）。\n\n" +
             "三星国行系统在「没充电且访问不了 Google」时会切断 Google Play 服务的联网，" +
             "推送因此中断或积压。本应用内置一个 root 守护程序：每 3 分钟检查一次，" +

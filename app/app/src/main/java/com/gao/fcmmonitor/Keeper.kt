@@ -12,9 +12,15 @@ object Keeper {
 
     data class Result(val code: Int, val out: String)
 
-    // -M：在全局挂载命名空间执行，守护进程改 hosts 才能对所有 App 生效
+    // 应用进程的 PATH 里不一定有 su（KernelSU 的 su 在 /data/adb/ksu/bin），逐个探测；-M 让
+    // 命令在全局挂载命名空间执行，守护进程改 hosts 才能对所有 App 生效
+    private val suPaths = listOf(
+        "/system/bin/su", "/data/adb/ksu/bin/su", "/debug_ramdisk/su", "/system/xbin/su", "su"
+    )
+    private fun suPath(): String = suPaths.firstOrNull { File(it).exists() } ?: "su"
+
     private fun su(cmd: String, timeoutSec: Long = 40): Result = try {
-        val p = ProcessBuilder("su", "-M", "-c", cmd).redirectErrorStream(true).start()
+        val p = ProcessBuilder(suPath(), "-M", "-c", cmd).redirectErrorStream(true).start()
         val out = StringBuilder()
         val reader = Thread { out.append(p.inputStream.bufferedReader().readText()) }.apply { start() }
         if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) {

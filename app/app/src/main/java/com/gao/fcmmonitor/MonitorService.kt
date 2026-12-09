@@ -99,7 +99,7 @@ class MonitorService : Service() {
         const val KEY_USER_STOPPED = "user_stopped"
 
         fun ensureRunning(ctx: Context) {
-            ctx.startForegroundService(Intent(ctx, MonitorService::class.java))
+            runCatching { ctx.startForegroundService(Intent(ctx, MonitorService::class.java)) }
         }
     }
 }

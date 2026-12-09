@@ -18,6 +18,9 @@ import (
 
 const histKeep = 48 * time.Hour
 
+// maxPushes 是 snapshot 输出的推送条数上限，也是 App 推送列表能展示的最大条数。
+const maxPushes = 1000
+
 type HistRec struct {
 	K string  `json:"k"`
 	T int64   `json:"t"`
@@ -159,20 +162,34 @@ func b2i(b bool) int64 {
 	return 0
 }
 
+// snapshot 输出 window 内的采样 / 断开 / 放开记录；推送单列，取整个保留期（48 小时）内
+// 最近的 maxPushes 条，供 App 的推送列表展示 1000 条。
 func (h *History) snapshot(window time.Duration) SnapHistory {
 	since := time.Now().Add(-window).Unix()
+	pushSince := time.Now().Add(-histKeep).Unix()
 	s := SnapHistory{Since: since, Samples: [][5]int64{}, Pushes: [][]any{}, Closes: []int64{}, Unblocks: []int64{}}
-	for _, r := range h.read(since) {
+	var pushes [][]any
+	for _, r := range h.read(pushSince) {
 		switch r.K {
 		case "s":
-			s.Samples = append(s.Samples, [5]int64{r.T, b2i(r.C), b2i(r.V), b2i(r.L), b2i(r.G)})
+			if r.T >= since {
+				s.Samples = append(s.Samples, [5]int64{r.T, b2i(r.C), b2i(r.V), b2i(r.L), b2i(r.G)})
+			}
 		case "p":
-			s.Pushes = append(s.Pushes, []any{r.T, r.P, r.D, r.X})
+			pushes = append(pushes, []any{r.T, r.P, r.D, r.X})
 		case "c":
-			s.Closes = append(s.Closes, r.T)
+			if r.T >= since {
+				s.Closes = append(s.Closes, r.T)
+			}
 		case "u":
-			s.Unblocks = append(s.Unblocks, r.T)
+			if r.T >= since {
+				s.Unblocks = append(s.Unblocks, r.T)
+			}
 		}
 	}
+	if len(pushes) > maxPushes {
+		pushes = pushes[len(pushes)-maxPushes:]
+	}
+	s.Pushes = pushes
 	return s
 }

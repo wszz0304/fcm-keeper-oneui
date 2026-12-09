@@ -147,7 +147,7 @@ func snapshot(cfg Config) Snapshot {
 		if t := g.lastServerData(); !t.IsZero() {
 			s.Gcm.LastServerRx = t.Unix()
 		}
-		s.Pushes = pushesFrom(g.Events, 40)
+		s.Pushes = pushesFrom(g.Events, 200)
 	}
 	if sa, err := sh.samsungGms(); err == nil && sa.Present {
 		s.Samsung = SnapSam{Present: true, Limit: sa.Limit, Charging: sa.Charging}
