@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -348,5 +349,155 @@ fun ChartDetailScreen(st: UiState, labelOf: (String) -> String, onBack: () -> Un
             }
         }
         Spacer(Modifier.height(10.dp))
+    }
+}
+/** 今日推送 / 今日断线 / 自动放开拦截 的明细：从首页数字卡点进来。 */
+@Composable
+fun StatsScreen(st: UiState, kind: String, labelOf: (String) -> String, onBack: () -> Unit) {
+    val pal = LocalPal.current
+    val today = st.today
+    val title = when (kind) {
+        "push" -> "今日推送"
+        "close" -> "今日断线"
+        else -> "自动放开拦截"
+    }
+    val pushes = remember(st.pushes, today) { st.pushes.filter { it.t >= today }.sortedByDescending { it.t } }
+    val closes = remember(st.closes, today) { st.closes.filter { it >= today }.sortedByDescending { it } }
+    val unblocks = remember(st.unblocks, today) { st.unblocks.filter { it >= today }.sortedByDescending { it } }
+
+    val count = when (kind) {
+        "push" -> pushes.size
+        "close" -> closes.size
+        else -> unblocks.size
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp)
+    ) {
+        ScreenTopBar(title, onBack)
+        CardBox(Modifier.fillMaxWidth(), padH = 16, padV = 14) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("$count", color = pal.textPrimary.cc(), fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    when (kind) {
+                        "push" -> " 条"
+                        else -> " 次"
+                    },
+                    color = pal.textSecondary.cc(),
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(bottom = 5.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    when (kind) {
+                        "push" -> {
+                            if (pushes.isEmpty()) "今天还没有推送" else {
+                                val ds = pushes.map { it.delay }.sorted()
+                                val bad = pushes.count { it.delay > 60 || it.dropped }
+                                "中位 ${ds[ds.size / 2].toInt()}秒 · 超时 $bad"
+                            }
+                        }
+                        "close" -> if (closes.isEmpty()) "今天没有断线" else "最近 ${hm(closes.first())}"
+                        else -> if (unblocks.isEmpty()) "今天没有放开" else "最近 ${hm(unblocks.first())}"
+                    },
+                    color = pal.textSecondary.cc(),
+                    fontSize = 12.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        val empty = when (kind) {
+            "push" -> "今天还没有 FCM 推送"
+            "close" -> "今天没有断线记录，连接一直在线"
+            else -> "今天没有需要放开的拦截"
+        }
+        val hasData = if (kind == "push") pushes.isNotEmpty() else if (kind == "close") closes.isNotEmpty() else unblocks.isNotEmpty()
+        CardBox(
+            if (hasData) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth(),
+            padH = 0,
+            padV = if (hasData) 0 else 22
+        ) {
+            if (!hasData) {
+                Text(
+                    empty,
+                    color = pal.textSecondary.cc(),
+                    fontSize = 14.sp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            } else {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    when (kind) {
+                        "push" -> itemsIndexed(pushes) { i, p ->
+                            if (i > 0) HRule(startIndent = 16)
+                            val late = p.delay > 60 || p.dropped
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(hm(p.t), color = pal.textSecondary.cc(), fontSize = 12.sp, modifier = Modifier.width(52.dp))
+                                Text(
+                                    labelOf(p.pkg),
+                                    color = pal.textPrimary.cc(),
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(start = 6.dp)
+                                )
+                                Text(
+                                    if (p.dropped) "被丢弃" else "${p.delay.toInt()}秒",
+                                    color = if (late) pal.critical.cc() else pal.textPrimary.cc(),
+                                    fontSize = 13.sp,
+                                    fontWeight = if (late) FontWeight.Medium else FontWeight.Normal
+                                )
+                            }
+                        }
+                        "close" -> itemsIndexed(closes) { i, t ->
+                            if (i > 0) HRule(startIndent = 16)
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(hm(t), color = pal.textSecondary.cc(), fontSize = 12.sp, modifier = Modifier.width(52.dp))
+                                Text(
+                                    "与 FCM 的连接断开",
+                                    color = pal.textPrimary.cc(),
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.weight(1f).padding(start = 6.dp)
+                                )
+                                Text("已重连", color = pal.textSecondary.cc(), fontSize = 12.sp)
+                            }
+                        }
+                        else -> itemsIndexed(unblocks) { i, t ->
+                            if (i > 0) HRule(startIndent = 16)
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(hm(t), color = pal.textSecondary.cc(), fontSize = 12.sp, modifier = Modifier.width(52.dp))
+                                Text(
+                                    "放开三星的联网拦截",
+                                    color = pal.textPrimary.cc(),
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.weight(1f).padding(start = 6.dp)
+                                )
+                                Text("已放行", color = pal.good.cc(), fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text(
+            when (kind) {
+                "push" -> "只统计今天 00:00 之后记录到的推送，数字与首页卡片一致"
+                "close" -> "断线指守护程序检测到 GCM 长连接失效并重连的次数"
+                else -> "放开指守护程序改回 Google Play 服务的联网权限，Samsung 拦截被解除"
+            },
+            color = pal.textSecondary.cc(),
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)
+        )
     }
 }

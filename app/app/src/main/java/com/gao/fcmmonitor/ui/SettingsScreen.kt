@@ -3,11 +3,14 @@ package com.gao.fcmmonitor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +20,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -422,51 +430,95 @@ fun AboutScreen(appVer: String, onBack: () -> Unit) {
     }
 }
 
-/** 首次启动：三块说明 + 致谢，确认后不再出现。 */
+/** 首次启动：说明压短、按钮钉在底部，读完 + 倒计时 10 秒后才能点。 */
 @Composable
 fun WelcomeScreen(appVer: String, onDone: () -> Unit) {
     val pal = LocalPal.current
+    val scroll = rememberScrollState()
+    var left by remember { mutableIntStateOf(10) }
+    val atEnd by remember { derivedStateOf { !scroll.canScrollForward } }
+    LaunchedEffect(Unit) {
+        while (left > 0) {
+            delay(1000)
+            left -= 1
+        }
+    }
+    val ready = left == 0 && atEnd
+
     Column(
         Modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 16.dp)
     ) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Text("欢迎使用 FCM 监控", color = pal.textPrimary.cc(), fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
-            Text("版本 $appVer", color = pal.textSecondary.cc(), fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+        Text("FCM 监控", color = pal.textPrimary.cc(), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            "让三星在不开代理的情况下也能及时收到 Google 推送",
+            color = pal.textSecondary.cc(),
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+        Text("版本 $appVer · XqFeng 分支", color = pal.textSecondary.cc(), fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(top = 6.dp)
+                .verticalScroll(scroll)
+        ) {
             Block(
                 "它解决的问题",
-                "国行 / 港版三星会在「没充电、访问不了 Google」时切断 Google Play 服务的联网，" +
-                    "推送于是中断或积压；移动网络下的长连接还容易假在线。本应用内置一个守护程序，" +
-                    "发现被拦截就放开，替 Google Play 服务发心跳，假在线就强制重连，必要时换一个能直连的推送服务器。"
+                "三星在「没充电、又连不上 Google」时会掐掉 Google Play 服务的联网，推送于是中断或积压；" +
+                    "移动网络下的长连接还容易「假在线」——看着连着，实际收不到。"
+            )
+            Block(
+                "应用怎么处理",
+                "内置的守护程序每 3 分钟巡检一次（港版 5 分钟）：被掐就放开，假在线就重推心跳，" +
+                    "必要时换一个能直连的推送服务器。它跑在 root 或 Shizuku 里，App 被杀后台也不影响保活。"
             )
             Block(
                 "现在能做什么",
-                "· 首页显示推送是否正常、延迟散点图、连接与拦截时间带，点图表进详细模式可缩放\n" +
-                    "· 推送列表 100 条一页、可折叠分组；日志页按时间轴排列，可只看异常\n" +
-                    "· 「应用」页列出所有支持 FCM 的应用：按用户/系统切换、按电池与通知状态筛选、搜索、一键优化，" +
-                    "单个应用可强停、启动、加/移出白名单\n" +
-                    "· 守护程序按清单自动维持电池白名单、活跃分组，并把被强停的应用恢复正常\n" +
-                    "· root 与 Shizuku 双通道，优先 root；设置里可手动指定，失效时自动退回\n" +
-                    "· 深色 / 浅色 / 跟随系统，状态栏与底部导航都会自己适配"
+                "· 首页看状态、今日推送 / 断线 / 放开拦截，点数字卡可看明细，点图表进详细模式可缩放\n" +
+                    "· 推送列表 100 条一页、20 条一组折叠；日志按时间轴排列，可只看异常\n" +
+                    "· 应用页管理所有支持 FCM 的应用：按用户/系统切换、按电池与通知筛选、搜索、一键优化\n" +
+                    "· root 与 Shizuku 双通道，默认 root 优先；设置里可手动指定，失效时自动退回\n" +
+                    "· 浅色 / 深色 / 跟随系统，状态栏与底部导航都会自己适配"
             )
             Block(
                 "致谢",
-                "原作：Sl11p（fcm-keeper，项目开发 <renzhengfei@msn.com>）\n" +
+                "原作：Sl11p（fcm-keeper）\n" +
                     "上游仓库：Laiqingde/fcm-keeper\n" +
                     "kooritea：fcmfix，「放行发给已停止应用的 FCM 广播」的思路来自它\n" +
-                    "Rikka：Shizuku，没有 root 时的执行通道\n" +
-                    "LSPosed / KernelSU / Magisk：模块与 root 生态，也是测试环境\n" +
-                    "本分支的界面与功能改动：XqFeng"
+                    "Rikka：Shizuku；LSPosed / KernelSU / Magisk：模块与 root 生态"
+            )
+            Text(
+                "以上说明随时可以在「设置 › 关于」里重新查看。",
+                color = pal.textSecondary.cc(),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)
             )
         }
-        Row(
+
+        Spacer(Modifier.padding(top = 8.dp))
+        Box(
             Modifier
                 .fillMaxWidth()
-                .padding(top = 10.dp),
-            horizontalArrangement = Arrangement.End
+                .clip(RoundedCornerShape(24.dp))
+                .background(if (ready) pal.series.cc() else pal.neutral.cc())
+                .then(if (ready) Modifier.clickable { onDone() } else Modifier)
+                .padding(vertical = 13.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Pill("开始使用", androidx.compose.ui.graphics.Color.White, pal.series.cc(), onDone)
+            Text(
+                when {
+                    left > 0 -> "开始使用（${left}s）"
+                    !atEnd -> "看完下面的说明再开始"
+                    else -> "开始使用"
+                },
+                color = if (ready) androidx.compose.ui.graphics.Color.White else pal.textSecondary.cc(),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
@@ -474,18 +526,27 @@ fun WelcomeScreen(appVer: String, onDone: () -> Unit) {
 @Composable
 private fun Block(title: String, body: String) {
     val pal = LocalPal.current
-    Text(
-        title,
-        color = pal.textPrimary.cc(),
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier.padding(top = 14.dp)
-    )
+    Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(13.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(pal.mutedBlue.cc())
+        )
+        Text(
+            title,
+            color = pal.textPrimary.cc(),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 8.dp)
+        )
+    }
     Text(
         body,
         color = pal.textSecondary.cc(),
         fontSize = 13.sp,
         lineHeight = 21.sp,
-        modifier = Modifier.padding(top = 6.dp)
+        modifier = Modifier.padding(top = 7.dp, start = 11.dp)
     )
 }

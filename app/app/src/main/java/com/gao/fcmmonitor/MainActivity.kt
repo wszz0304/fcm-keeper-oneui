@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
     private var state by mutableStateOf(UiState())
     private var route by mutableStateOf("home")
     private var showWelcome by mutableStateOf(false)
+    private var statsKind by mutableStateOf("push")
 
     private val palette by lazy { Palette(this) }
     private val nameCache = HashMap<String, String>()
@@ -141,7 +142,6 @@ class MainActivity : ComponentActivity() {
         FcmTheme(pal) {
             BackHandler(enabled = route != "home") {
                 route = when (route) {
-                    "chart" -> "home"
                     "about" -> "settings"
                     else -> "home"
                 }
@@ -158,9 +158,11 @@ class MainActivity : ComponentActivity() {
                         labelOf = { labelOf(it) },
                         onToggle = { onToggle() },
                         onCheck = { onCheckNow() },
-                        onOpenChart = { route = "chart" }
+                        onOpenChart = { route = "chart" },
+                        onOpenStats = { kind -> statsKind = kind; route = "stats" }
                     )
                     "chart" -> ChartDetailScreen(state, { labelOf(it) }) { route = "home" }
+                    "stats" -> StatsScreen(state, statsKind, { labelOf(it) }) { route = "home" }
                     "detail" -> DetailScreen(state, { copyToClipboard(it, "详情已复制") }) { route = "home" }
                     "log" -> LogScreen({ Keeper.log(300) }, { copyToClipboard(it, "日志已复制") }) { route = "home" }
                     "apps" -> AppsScreen({ toast(it) }) { route = "home" }

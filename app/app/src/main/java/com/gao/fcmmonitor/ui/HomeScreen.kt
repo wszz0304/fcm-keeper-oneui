@@ -1,6 +1,7 @@
 package com.gao.fcmmonitor
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,7 +44,8 @@ fun HomeScreen(
     labelOf: (String) -> String,
     onToggle: () -> Unit,
     onCheck: () -> Unit,
-    onOpenChart: () -> Unit
+    onOpenChart: () -> Unit,
+    onOpenStats: (String) -> Unit
 ) {
     val pal = LocalPal.current
     var delayPick by remember { mutableStateOf("点按或左右拖动查看每条推送") }
@@ -112,9 +114,9 @@ fun HomeScreen(
 
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Tile("今日推送", st.pushToday, Modifier.weight(1f))
-                Tile("今日断线", st.closeToday, Modifier.weight(1f))
-                Tile("自动放开拦截", st.unblockToday, Modifier.weight(1f))
+                Tile("今日推送", st.pushToday, Modifier.weight(1f)) { onOpenStats("push") }
+                Tile("今日断线", st.closeToday, Modifier.weight(1f)) { onOpenStats("close") }
+                Tile("自动放开拦截", st.unblockToday, Modifier.weight(1f)) { onOpenStats("unblock") }
             }
         }
 
@@ -221,16 +223,21 @@ fun HomeScreen(
 }
 
 @Composable
-private fun Tile(label: String, value: Int, modifier: Modifier = Modifier) {
+private fun Tile(label: String, value: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val pal = LocalPal.current
     Column(
         modifier
             .clip(RoundedCornerShape(16.dp))
             .background(pal.surface.cc())
+            .border(1.dp, pal.grid.cc(), RoundedCornerShape(16.dp))
+            .clickable { onClick() }
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Text("$value", color = pal.textPrimary.cc(), fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-        Text(label, color = pal.textSecondary.cc(), fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = pal.textSecondary.cc(), fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text("›", color = pal.textSecondary.cc(), fontSize = 14.sp)
+        }
     }
 }
 
