@@ -89,6 +89,10 @@ class MainActivity : Activity() {
     private lateinit var navBar: LinearLayout
     private var settingsDlg: AlertDialog? = null
 
+    // 过渡动画：首屏卡片只入场一次，之后刷新不再重复播
+    private var pageRoot: LinearLayout? = null
+    private var firstPaint = true
+
     private val shizukuListener = Shizuku.OnRequestPermissionResultListener { code, grant ->
         if (code == Priv.SHIZUKU_REQ) {
             Priv.reset()
@@ -154,6 +158,7 @@ class MainActivity : Activity() {
     }
 
     private fun pill(label: String, fg: Int, bg: Int, onClick: () -> Unit) = text(14f, fg, true).apply {
+        Motion.press(this)
         text = label
         gravity = Gravity.CENTER
         background = rounded(bg, 20)
@@ -167,6 +172,7 @@ class MainActivity : Activity() {
         android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
 
     private fun linkChip(label: String, color: Int = 0, size: Float = 13f) = text(size, if (color == 0) pal.series else color, true).apply {
+        Motion.press(this)
         val c = if (color == 0) pal.series else color
         text = label
         gravity = Gravity.CENTER
@@ -220,6 +226,11 @@ class MainActivity : Activity() {
         val d = create()
         d.show()
         styleBars(d.window)
+        d.window?.setGravity(Gravity.CENTER)
+        d.window?.decorView?.let { dec ->
+            val card = (dec as? android.view.ViewGroup)?.getChildAt(0) ?: dec
+            card.post { Motion.enterDialog(card) }
+        }
         return d
     }
 
@@ -250,6 +261,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(px(14), px(4), px(14), px(16))
         }
+        pageRoot = root
 
         // ── 状态卡 ──
         val status = card(root, 18)
@@ -366,11 +378,13 @@ class MainActivity : Activity() {
             text = label; gravity = Gravity.CENTER
             setPadding(0, px(11), 0, px(11))
             setOnClickListener { fn() }
+            Motion.press(this)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         shell.addView(nav, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
             leftMargin = px(14); rightMargin = px(14); bottomMargin = px(16)
         })
         setContentView(shell)
+        Motion.enterFromBottom(nav, distance = px(28), delay = 120)
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -466,9 +480,21 @@ class MainActivity : Activity() {
         h.optJSONArray("unblocks")?.let { a -> for (i in 0 until a.length()) unblocks += a.getLong(i) }
 
         val today = startOfToday()
-        tilePush.text = pushes.count { it.t >= today }.toString()
-        tileClose.text = closes.count { it >= today }.toString()
-        tileUnblock.text = unblocks.count { it >= today }.toString()
+        fun setTile(v: TextView, value: Int) {
+            val t = value.toString()
+            if (v.text.toString() == t) return
+            v.text = t
+            if (!firstPaint) Motion.pop(v)
+        }
+        setTile(tilePush, pushes.count { it.t >= today })
+        setTile(tileClose, closes.count { it >= today })
+        setTile(tileUnblock, unblocks.count { it >= today })
+
+        // 首屏只播一次：卡片自上而下错开淡入，之后的定时刷新不再动，免得每次刷新都在闪
+        if (firstPaint) {
+            firstPaint = false
+            pageRoot?.let { r -> Motion.stagger((0 until r.childCount).map { r.getChildAt(it) }, step = 45, max = 6, dy = px(22).toFloat()) }
+        }
 
         val from = now - 24 * 3600
         delayChart.from = from; delayChart.to = now
@@ -525,6 +551,7 @@ class MainActivity : Activity() {
                     expandedGroup = if (open) -1 else gi
                     rebuildRecent()
                 }
+                Motion.press(this)
                 addView(text(14f, pal.textPrimary, true).apply {
                     text = "最近 ${gi * GROUP_SIZE + 1}–${gi * GROUP_SIZE + g.size} 条"
                 })
@@ -538,6 +565,8 @@ class MainActivity : Activity() {
             if (gi < end - 1) recent.addView(View(this).apply { setBackgroundColor(pal.grid) },
                 LinearLayout.LayoutParams(-1, px(1)))
         }
+
+        Motion.stagger((0 until recent.childCount).map { recent.getChildAt(it) }, step = 16, max = 10, dy = px(10).toFloat())
 
         if (pages > 1) recent.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -632,6 +661,7 @@ class MainActivity : Activity() {
         dlg.show()
         dlg.window?.setLayout(-1, -1)
         styleBars(dlg.window)
+        box.post { Motion.enterSheet(box, px(16).toFloat()) }
         // 让页面底色铺到底（不铺的话手势条区域会是一条黑边）
         dlg.window?.decorView?.setOnApplyWindowInsetsListener { _, ins ->
             if (Build.VERSION.SDK_INT >= 30) {
@@ -801,6 +831,7 @@ class MainActivity : Activity() {
         dlg.show()
         dlg.window?.setLayout(-1, -1)
         styleBars(dlg.window)
+        box.post { Motion.enterSheet(box, px(16).toFloat()) }
         dlg.window?.decorView?.setOnApplyWindowInsetsListener { _, ins ->
             if (Build.VERSION.SDK_INT >= 30) {
                 val b = ins.getInsets(WindowInsets.Type.systemBars())
@@ -1140,6 +1171,7 @@ class MainActivity : Activity() {
             if (onClick != null) {
                 isClickable = true
                 setOnClickListener { onClick() }
+                Motion.press(this)
             }
         }
         row.addView(LinearLayout(this).apply {
@@ -1333,6 +1365,7 @@ class MainActivity : Activity() {
                 appRow(a, state[a.pkg]) { reloadRef() },
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6) }
             )
+            Motion.stagger((0 until listBox.childCount).map { listBox.getChildAt(it) }, step = 14, max = 9, dy = px(10).toFloat())
             if (shown.isEmpty()) listBox.addView(text(13f, pal.textSecondary).apply {
                 text = if (kw.isNotEmpty()) "没有匹配「$keyword」的应用" else "没有符合当前筛选条件的应用"
                 setPadding(px(4), px(12), px(4), px(12))
@@ -1409,6 +1442,7 @@ class MainActivity : Activity() {
             background = rounded(pal.surface, 14).apply { setStroke(px(1), pal.grid) }
             isClickable = true
         }
+        Motion.press(row)
         row.addView(ImageView(this).apply {
             a.icon?.let { setImageDrawable(it) }
             scaleType = ImageView.ScaleType.FIT_CENTER
