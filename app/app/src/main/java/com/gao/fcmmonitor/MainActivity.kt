@@ -135,6 +135,20 @@ class MainActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
+    /** 文字链统一做成按钮样式：淡色圆角底 + 同色描边，比纯蓝字更像可点 */
+    private fun linkChip(label: String, color: Int = 0, size: Float = 13f) = text(size, if (color == 0) pal.series else color, true).apply {
+        val c = if (color == 0) pal.series else color
+        text = label
+        gravity = Gravity.CENTER
+        isSingleLine = true
+        setPadding(px(11), px(5), px(11), px(5))
+        background = GradientDrawable().apply {
+            cornerRadius = px(15).toFloat()
+            setColor((c and 0x00FFFFFF) or (0x22 shl 24))
+            setStroke(px(1), (c and 0x00FFFFFF) or (0x55 shl 24))
+        }
+    }
+
     private fun legendItem(color: Int, label: String) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         addView(View(this@MainActivity).apply { background = rounded(color, 3) },
@@ -256,15 +270,14 @@ class MainActivity : Activity() {
         delayPick = text(13f, pal.textPrimary).apply { text = "点按或左右拖动查看每条推送"; setPadding(0, px(6), 0, 0) }
         dc.addView(delayPick)
         dc.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(0, px(8), 0, 0)
             addView(legendItem(pal.series, "推送"))
             addView(legendItem(pal.critical, "超过 60 秒或被丢弃"))
-            addView(text(13f, pal.series, true).apply {
-                text = "详细 ›"
-                gravity = Gravity.END
-                setPadding(px(8), px(4), 0, px(4))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 0, 1f))
+            addView(linkChip("详情 ›", size = 12f).apply {
                 setOnClickListener { showChartDetail() }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+            })
         })
         delayChart.onPick = { s -> delayPick.text = s ?: "点按或左右拖动查看每条推送" }
 
@@ -472,7 +485,7 @@ class MainActivity : Activity() {
                     text = "${hm(g.last().t)} – ${hm(g.first().t)}"
                     setPadding(px(10), 0, 0, 0)
                 }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(text(13f, pal.series, true).apply { text = if (open) "收起 ▴" else "展开 ▾" })
+                addView(linkChip(if (open) "收起 ▴" else "展开 ▾", size = 12f))
             })
             if (open) for (p in g) recent.addView(pushRow(p))
             if (gi < end - 1) recent.addView(View(this).apply { setBackgroundColor(pal.grid) },
@@ -482,9 +495,8 @@ class MainActivity : Activity() {
         if (pages > 1) recent.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, px(12), 0, px(2))
-            addView(text(14f, if (recentPage == 0) pal.textSecondary else pal.series, true).apply {
-                text = "‹ 上一页"
-                setPadding(0, px(6), px(8), px(6))
+            addView(linkChip("‹ 上一页", if (recentPage == 0) pal.textSecondary else pal.series).apply {
+                isEnabled = recentPage > 0
                 setOnClickListener {
                     if (recentPage > 0) { recentPage--; expandedGroup = -1; rebuildRecent() }
                 }
@@ -493,9 +505,8 @@ class MainActivity : Activity() {
                 text = "第 ${recentPage + 1}/${pages} 页 · 共 ${recentData.size} 条"
                 gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(text(14f, if (recentPage >= pages - 1) pal.textSecondary else pal.series, true).apply {
-                text = "下一页 ›"
-                setPadding(px(8), px(6), 0, px(6))
+            addView(linkChip("下一页 ›", if (recentPage >= pages - 1) pal.textSecondary else pal.series).apply {
+                isEnabled = recentPage < pages - 1
                 setOnClickListener {
                     if (recentPage < pages - 1) { recentPage++; expandedGroup = -1; rebuildRecent() }
                 }
@@ -510,36 +521,30 @@ class MainActivity : Activity() {
         val tipDefault = "点按看单条 · 双击或双指放大 · 放大后单指拖动"
         val tip = text(12f, pal.textSecondary).apply { text = tipDefault }
         val big = DelayChart(this, pal) { appInfo(it).first }.apply {
-            chartHeightDp = resources.displayMetrics.heightPixels / dp * 0.55f
+            chartHeightDp = 0f   // 不固定高度：权重撑满页头与页脚之间的空间
             zoomable = true
             from = lastFrom; to = lastTo
             points = lastPushes
             onPick = { s -> tip.text = s ?: tipDefault }
         }
         val ds = lastPushes.map { it.delay }.sorted()
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(pal.page)
-            setPadding(px(16), px(16), px(16), px(12))
-            addView(LinearLayout(this@MainActivity).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(text(17f, pal.textPrimary, true).apply { text = "推送延迟 · 详细" },
-                    LinearLayout.LayoutParams(0, -2, 1f))
-                addView(text(14f, pal.series, true).apply {
-                    text = "重置"
-                    setPadding(px(12), px(6), px(12), px(6))
-                    setOnClickListener { big.resetZoom(); tip.text = tipDefault }
-                })
-                addView(text(14f, pal.series, true).apply {
-                    text = "关闭"
-                    setPadding(px(12), px(6), 0, px(6))
-                    setOnClickListener { dlg.dismiss() }
-                })
+        val head = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text(17f, pal.textPrimary, true).apply { text = "推送延迟 · 详情" },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(linkChip("重置").apply {
+                setOnClickListener { big.resetZoom(); tip.text = tipDefault }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) })
+            addView(linkChip("关闭").apply {
+                setOnClickListener { dlg.dismiss() }
             })
-            addView(tip)
-            addView(big)
+        }
+        val line1 = View(this).apply { setBackgroundColor(pal.grid) }
+        val line2 = View(this).apply { setBackgroundColor(pal.grid) }
+        val foot = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, px(12), 0, 0)
             addView(LinearLayout(this@MainActivity).apply {
-                setPadding(0, px(8), 0, 0)
                 addView(legendItem(pal.series, "推送"))
                 addView(legendItem(pal.critical, "超过 60 秒或被丢弃"))
             })
@@ -554,8 +559,28 @@ class MainActivity : Activity() {
                 setPadding(0, px(6), 0, 0)
             })
         }
-        dlg.setContentView(box)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(pal.page)
+            setPadding(px(16), px(10), px(16), px(10))
+            addView(head)
+            addView(tip)
+            addView(line1, LinearLayout.LayoutParams(-1, px(1)).apply { topMargin = px(10) })
+            addView(big, LinearLayout.LayoutParams(-1, 0))
+            addView(line2, LinearLayout.LayoutParams(-1, px(1)).apply { topMargin = px(8) })
+            addView(foot)
+        }
+        dlg.setContentView(box, ViewGroup.LayoutParams(-1, -1))
         dlg.window?.setBackgroundDrawable(ColorDrawable(pal.page))
+        // 窗口铺满整屏（否则内容只有 wrap_content 高，页脚贴不到底）
+        dlg.window?.attributes = (dlg.window?.attributes ?: WindowManager.LayoutParams()).apply {
+            width = ViewGroup.LayoutParams.MATCH_PARENT
+            height = ViewGroup.LayoutParams.MATCH_PARENT
+            gravity = Gravity.TOP or Gravity.FILL_HORIZONTAL
+            if (Build.VERSION.SDK_INT >= 30) {
+                flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            }
+        }
         if (Build.VERSION.SDK_INT >= 30) dlg.window?.setDecorFitsSystemWindows(false)
         dlg.show()
         dlg.window?.setLayout(-1, -1)
@@ -564,10 +589,35 @@ class MainActivity : Activity() {
         dlg.window?.decorView?.setOnApplyWindowInsetsListener { _, ins ->
             if (Build.VERSION.SDK_INT >= 30) {
                 val b = ins.getInsets(WindowInsets.Type.systemBars())
-                box.setPadding(px(16), px(16) + b.top, px(16), px(12) + b.bottom)
+                box.setPadding(px(16), px(8) + b.top, px(16), px(10) + b.bottom)
             }
             ins
         }
+        // 图表高度 = 可用高度 － 页头页脚实际占用：页头顶到顶部、页脚顶到底部，中间自适应
+        // 可用高度取内容容器的真实高度（窗口实际可用区），避免 decor 高度与可用区不一致导致页脚被挤掉
+        fun fitChart() {
+            box.post {
+                val avail = (box.parent as? View)?.height?.takeIf { it > 0 }
+                    ?: (dlg.window?.decorView?.height ?: 0)
+                if (avail <= 0 || box.childCount == 0) return@post
+                val lp = big.layoutParams as ViewGroup.LayoutParams
+                val last = box.getChildAt(box.childCount - 1)
+                val natural = last.bottom + box.paddingBottom - lp.height   // 不含图表的净高度
+                if (natural <= 0) {
+                    lp.height = avail * 3 / 5
+                    big.requestLayout()
+                    fitChart()
+                    return@post
+                }
+                val h = (avail - natural).coerceAtLeast(px(180))
+                if (h != lp.height) {
+                    lp.height = h
+                    big.requestLayout()
+                }
+            }
+        }
+        fitChart()
+        box.postDelayed({ fitChart() }, 250)
     }
 
     private fun hideNav() {

@@ -206,7 +206,9 @@ class DelayChart(ctx: Context, pal: Palette, private val nameOf: (String) -> Str
     }
 
     override fun onMeasure(w: Int, h: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(w), (chartHeightDp * dp).toInt())
+        // chartHeightDp <= 0 表示不固定高度，交给外层布局（权重撑满中间区域）
+        val measured = if (chartHeightDp <= 0f) MeasureSpec.getSize(h) else (chartHeightDp * dp).toInt()
+        setMeasuredDimension(MeasureSpec.getSize(w), measured)
     }
 
     /**
