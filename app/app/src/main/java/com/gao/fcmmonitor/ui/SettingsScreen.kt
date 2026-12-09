@@ -351,7 +351,7 @@ fun SettingsScreen(
                     "背景",
                     subtitle = when (wBg) {
                         Widget.BG_NONE -> "全透明，只留文字和阴影"
-                        Widget.BG_GLASS -> "白色玻璃，圆角 + 细描边，压得住花壁纸"
+                        Widget.BG_GLASS -> "白色玻璃，铺满整块，圆角跟随 OneUI 桌面"
                         else -> Widget.autoSummary(appContext)
                     },
                     value = when (wBg) {

@@ -13,7 +13,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RectF
 import android.os.SystemClock
 import android.widget.RemoteViews
 import kotlinx.coroutines.CoroutineScope
@@ -59,9 +58,6 @@ object Widget {
     const val TEXT_AUTO = "auto"
     const val TEXT_WHITE = "white"
     const val TEXT_BLACK = "black"
-
-    /** 圆角：固定 4 像素（不是 dp），不再做设置项。 */
-    private const val RADIUS_PX = 4
 
         /** 内容密度：true＝详细版（巡检/心跳、最近推送、超时、上次断线都显示），false＝简洁版。 */
     const val KEY_DENSE = "widget_dense"
@@ -235,8 +231,8 @@ object Widget {
         val alpha = when (bg) {
             BG_NONE -> 0
             BG_GLASS -> alphaPref.toIntOrNull() ?: 60
-            // 自动：亮壁纸垫厚一点（60%），暗壁纸垫薄一点（40%），两种壁纸都留得住字
-            else -> if (bright) 60 else 40
+            // 自动：对着电池小组件量出来的底色调，约六成白 + 花色透出来，深色字压得住
+            else -> 60
         }
         val lightText = when (textMode) {
             TEXT_WHITE -> true
@@ -261,13 +257,13 @@ object Widget {
     }
 
     /**
-     * 现画小组件底图：圆角矩形 + 向下偏移的柔和阴影 + 1dp 细描边。
+     * 现画小组件底图：铺满整块的淡玻璃，不带圆角、不带阴影。
      *
-     * RemoteViews 只能整块换 drawable，圆角要可调就只能每帧画 bitmap；
+     * 圆角交给 OneUI 桌面统一裁剪（和电池、天气小组件一致），自己做圆角反而被裁掉一半；
      * 长边压到 [MAX_SIDE] 像素以内，避免 RemoteViews 的 bitmap 传输上限。
      */
     private fun bgBitmap(
-        ctx: Context, wDp: Int, hDp: Int, look: Look, radius: Int
+        ctx: Context, wDp: Int, hDp: Int, look: Look
     ): Bitmap {
         val d = ctx.resources.displayMetrics.density
         var w = if (wDp > 0) wDp * d else 0f
@@ -287,25 +283,13 @@ object Widget {
         val c = Canvas(bmp)
         if (look.glassAlpha <= 0) return bmp
 
-        // 四周各留一点空，阴影才画得下；内容不会被裁，只影响底图视觉边距
-        val pad = 2.5f * d * k
-        // 圆角按像素给，跟着底图缩放一起缩，不乘 density
-        val r = (radius * k).coerceAtLeast(0.5f)
-        val rect = RectF(pad, pad, w - pad, h - pad)
-
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 整块铺满、不带圆角：OneUI 桌面会给小组件统一加圆角裁剪，自己做反而被盖住
+        val fill = Paint().apply {
             color = Color.argb(look.glassAlpha * 255 / 100, 255, 255, 255)
-            setShadowLayer(3.5f * d * k, 0f, 1.25f * d * k, 0x55000000)
         }
-        c.drawRoundRect(rect, r, r, fill)
-
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1f * d * k
-            color = if (look.lightText) 0x33FFFFFF else 0x1A0B0B0B
-        }
-        c.drawRoundRect(rect, r, r, stroke)
+        c.drawRect(0f, 0f, w, h, fill)
         return bmp
+
     }
 
     private fun render(ctx: Context, st: UiState, at: Long, failed: Boolean) {
@@ -330,8 +314,7 @@ object Widget {
         val rv = RemoteViews(ctx.packageName, layout)
         val pal = Palette(ctx)
         rv.setInt(R.id.widget_root, "setBackgroundColor", Color.TRANSPARENT)
-        val radius = RADIUS_PX
-        rv.setImageViewBitmap(R.id.widget_bgimg, bgBitmap(ctx, wDp, hDp, look, radius))
+        rv.setImageViewBitmap(R.id.widget_bgimg, bgBitmap(ctx, wDp, hDp, look))
 
         val primary = if (look.lightText) 0xFFF7F6F3.toInt() else 0xFF0B0B0B.toInt()
         val secondary = if (look.lightText) 0xF0F7F6F3.toInt() else 0xFF3C3B39.toInt()
